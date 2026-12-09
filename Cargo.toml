@@ -1,0 +1,11 @@
+# Workspace root: one project, two crates (core library + server binary).
+# Nothing here is built by itself — it just groups the members below.
+[workspace]
+resolver = "2"
+members = ["core", "server"]
+
+# Shared settings every member crate inherits, so versions stay in sync.
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"

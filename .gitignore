@@ -1,0 +1,11 @@
+/target
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite3*
+node_modules/
+web/dist/

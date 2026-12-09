@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      The Content-Security-Policy <meta> tag is injected by a build-only
+      Vite plugin in vite.config.ts (cspMetaPlugin). It is deliberately
+      absent here in development: Vite's HMR client/preamble uses inline
+      scripts and a websocket that a strict production CSP would block.
+      See vite.config.ts for the policy and why each directive is there.
+    -->
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23dc2626'/%3E%3C/svg%3E" />
+    <title>Vuln Watch</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

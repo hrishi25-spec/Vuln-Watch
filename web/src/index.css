@@ -1,0 +1,11 @@
+/* Tailwind CSS v4: the Vite plugin (vite.config.ts) generates utilities
+   from the class names used in sources. This one import is the whole setup. */
+@import "tailwindcss";
+
+/* VW-17: a visible keyboard-focus indicator on every interactive
+   element (buttons, links, inputs, selects, focusable spans), instead
+   of relying on per-element utility classes or browser defaults. */
+:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}

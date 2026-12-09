@@ -1,0 +1,5 @@
+# Pin the exact compiler so builds are reproducible anywhere.
+# rustup reads this file automatically when you run cargo in this directory.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

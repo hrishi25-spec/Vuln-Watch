@@ -1,0 +1,30 @@
+[package]
+name = "vulnwatch-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "All Vuln Watch logic: models, database, feed clients, matching. No web code."
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2.0"
+# SQLite only, tokio runtime, no TLS feature (SQLite files need no TLS).
+# "migrate" = sqlx::migrate! support; "chrono" = DateTime<Utc> mappings;
+# "derive" = FromRow derive used for query_as row types.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "derive", "chrono"] }
+serde_json = "1.0"
+# HTTP client: rustls only (current reqwest 0.13 feature name), no
+# native-tls/OpenSSL. Defaults off => no http2/cookies/compression extras.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+# Tokio: mostly for tests ([tokio::test]) and, from Step 6, the sync
+# loop's polite delay between OSV queries (tokio::time::sleep) —
+# library code, so this is a real dependency now, not dev-only.
+# "time" is the extra feature that unlocks the timer.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+# Logging facade only (no subscriber here — the server installs one):
+# sync failures are logged raw server-side while SyncReport carries
+# generic messages to clients (VW-04).
+tracing = "0.1"
+
+# No axum/web crates here: core stays HTTP-agnostic (Step 8 wraps AppError).
