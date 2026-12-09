@@ -28,6 +28,8 @@ opens the browser, and Ctrl+C stops everything. First run also copies
 with hot reload at http://localhost:5173: frontend edits reload
 automatically, Rust changes need a restart.
 
+`./stop.sh` stops the app from any terminal (useful if a run was killed uncleanly).
+
 ```sh
 cargo check   # fast compile check, no binary produced
 cargo test    # offline tests; live-network tests are #[ignore]d (see below)
