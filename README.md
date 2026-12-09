@@ -17,6 +17,17 @@ frontend (Dashboard, Watchlist, asset detail).
 
 ## Build and run
 
+### Quick start
+
+`./run.sh` (or `./run.sh prod`) builds and starts both the backend
+(127.0.0.1:3000) and the production frontend (http://localhost:4173),
+opens the browser, and Ctrl+C stops everything. First run also copies
+`.env.example` to `.env` and installs frontend dependencies.
+
+`./run.sh dev` starts the backend (debug build) plus the Vite dev server
+with hot reload at http://localhost:5173: frontend edits reload
+automatically, Rust changes need a restart.
+
 ```sh
 cargo check   # fast compile check, no binary produced
 cargo test    # offline tests; live-network tests are #[ignore]d (see below)
