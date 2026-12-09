@@ -12,7 +12,7 @@ cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 if [[ -t 1 ]]; then
   C_INFO=$'\033[36m' C_OK=$'\033[32m' C_WARN=$'\033[33m' C_ERR=$'\033[31m' C_OFF=$'\033[0m'
 else
-  C_INFO= C_OK= C_WARN= C_ERR= C_OFF=
+  C_INFO='' C_OK='' C_WARN='' C_ERR='' C_OFF=''
 fi
 info() { printf '%s==>%s %s\n' "$C_INFO" "$C_OFF" "$*"; }
 warn() { printf '%s[warn]%s %s\n' "$C_WARN" "$C_OFF" "$*" >&2; }
@@ -42,10 +42,11 @@ frontend_pid=""
 frontend_pgid="" # set when the frontend runs in its own process group
 cleaned_up=0
 
+# shellcheck disable=SC2329  # invoked indirectly via trap
 cleanup() {
   [[ $cleaned_up == 1 ]] && return 0
   cleaned_up=1
-  local i alive
+  local alive
 
   # SIGTERM first. The frontend leads its own process group (setsid), so the
   # whole group is signalled and Vite's children (esbuild) go down with it.
@@ -59,7 +60,7 @@ cleanup() {
   fi
 
   # Give them a moment to exit, then force-kill whatever is left.
-  for i in {1..20}; do
+  for _ in {1..20}; do
     alive=0
     if [[ -n $backend_pid ]] && kill -0 "$backend_pid" 2>/dev/null; then alive=1; fi
     if [[ -n $frontend_pid ]]; then

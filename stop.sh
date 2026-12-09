@@ -10,7 +10,7 @@ MY_PGID=$(ps -o pgid= -p "$$" 2>/dev/null | tr -d '[:space:]' || true)
 launchers=() backends=() frontends=()
 
 # ---- /proc helpers ---------------------------------------------------------
-cmdline_of() { tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null || true; }
+cmdline_of() { tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline" || true; }
 cwd_of()     { readlink "/proc/$1/cwd" 2>/dev/null || true; }
 exe_of()     { readlink "/proc/$1/exe" 2>/dev/null || true; }
 pgid_of()    { ps -o pgid= -p "$1" 2>/dev/null | tr -d '[:space:]' || true; }
