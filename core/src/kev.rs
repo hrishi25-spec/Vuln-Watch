@@ -43,10 +43,11 @@ pub struct KevCatalog {
     pub skipped: usize,
 }
 
-/// Download the raw KEV feed bytes. HTTPS only, time-bounded,
+/// Download the raw KEV feed bytes with the caller's shared client
+/// (the same one sync uses for OSV). HTTPS only, time-bounded,
 /// redirect-bounded, size-capped while streaming.
-pub async fn fetch_kev_bytes() -> Result<Vec<u8>, AppError> {
-    fetch_url(KEV_FEED_URL).await
+pub async fn fetch_kev_bytes(client: &reqwest::Client) -> Result<Vec<u8>, AppError> {
+    fetch_url(client, KEV_FEED_URL).await
 }
 
 fn network_err(e: reqwest::Error) -> AppError {
@@ -90,13 +91,13 @@ pub(crate) async fn read_body_capped(
     Ok(body)
 }
 
-async fn fetch_url(url: &str) -> Result<Vec<u8>, AppError> {
+async fn fetch_url(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, AppError> {
     // HTTPS only, enforced here so no future caller can downgrade.
     if !url.starts_with("https://") {
         return Err(AppError::Network(format!("refusing non-HTTPS URL: {url}")));
     }
 
-    let response = http_client()?.get(url).send().await.map_err(network_err)?;
+    let response = client.get(url).send().await.map_err(network_err)?;
 
     if !response.status().is_success() {
         return Err(AppError::Network(format!(
@@ -241,7 +242,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "live network test; run with: cargo test -- --ignored live"]
     async fn live_fetch_kev_feed() {
-        let bytes = fetch_kev_bytes().await.expect("live fetch");
+        let client = http_client().expect("client");
+        let bytes = fetch_kev_bytes(&client).await.expect("live fetch");
         let catalog = parse_kev(&bytes).expect("live parse");
         assert!(!catalog.cve_ids.is_empty(), "expected a non-empty catalog");
         println!(

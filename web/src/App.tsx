@@ -19,7 +19,10 @@ type View =
 
 export default function App() {
   const [view, setView] = useState<View>({ kind: "dashboard" });
-  const assetsQuery = useQuery({ queryKey: ["assets"], queryFn: listAssets });
+  const assetsQuery = useQuery({
+    queryKey: ["assets"],
+    queryFn: ({ signal }) => listAssets(signal),
+  });
   const assetCount = assetsQuery.data?.length;
 
   const navButtonClass = (active: boolean) =>

@@ -325,7 +325,11 @@ Design notes consolidated from Steps 1–8:
   `127.0.0.1` with no authentication (Host/Content-Type checks are
   a browser defense, not authentication). Binding anything else
   logs a loud warning — do not expose it to a network as-is. Note
-  a cross-site page cannot trigger `POST /api/sync`: it requires
+  the Host check still accepts only `127.0.0.1`/`localhost` at the
+  configured port, so a browser on another machine gets 403 even
+  when the server is bound to a LAN address (a non-browser client
+  can forge the Host header, which is exactly why there is no auth).
+  A cross-site page cannot trigger `POST /api/sync`: it requires
   `Content-Type: application/json` (the frontend sends a `{}`
   body), which a simple cross-site request cannot send without a
   CORS preflight — and there is no CORS layer to approve one. A

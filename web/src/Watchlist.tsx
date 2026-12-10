@@ -40,7 +40,10 @@ export function WatchlistView({
   onViewAsset: (asset: Asset) => void;
 }) {
   const queryClient = useQueryClient();
-  const assetsQuery = useQuery({ queryKey: ["assets"], queryFn: listAssets });
+  const assetsQuery = useQuery({
+    queryKey: ["assets"],
+    queryFn: ({ signal }) => listAssets(signal),
+  });
 
   const [form, setForm] = useState<AssetFormState>(EMPTY_FORM);
   const [editingId, setEditingIdState] = useState<number | null>(null);

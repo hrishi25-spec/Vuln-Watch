@@ -165,8 +165,8 @@ function jsonInit(method: string, payload: unknown): RequestInit {
 // Assets
 // ---------------------------------------------------------------------
 
-export function listAssets(): Promise<Asset[]> {
-  return request<Asset[]>("/api/assets");
+export function listAssets(signal?: AbortSignal): Promise<Asset[]> {
+  return request<Asset[]>("/api/assets", { signal });
 }
 
 export function createAsset(input: NewAssetInput): Promise<Asset> {
@@ -194,16 +194,25 @@ export interface ListMatchesParams {
   asset_id?: number;
 }
 
-export function listMatches(params: ListMatchesParams = {}): Promise<MatchDetail[]> {
+export function listMatches(
+  params: ListMatchesParams = {},
+  signal?: AbortSignal,
+): Promise<MatchDetail[]> {
   const query = new URLSearchParams();
   if (params.status !== undefined) query.set("status", params.status);
   if (params.asset_id !== undefined) query.set("asset_id", String(params.asset_id));
   const suffix = query.toString();
-  return request<MatchDetail[]>(suffix ? `/api/matches?${suffix}` : "/api/matches");
+  return request<MatchDetail[]>(
+    suffix ? `/api/matches?${suffix}` : "/api/matches",
+    { signal },
+  );
 }
 
-export function listAssetMatches(assetId: number): Promise<MatchDetail[]> {
-  return request<MatchDetail[]>(`/api/assets/${assetId}/matches`);
+export function listAssetMatches(
+  assetId: number,
+  signal?: AbortSignal,
+): Promise<MatchDetail[]> {
+  return request<MatchDetail[]>(`/api/assets/${assetId}/matches`, { signal });
 }
 
 /**

@@ -695,26 +695,54 @@ pub async fn get_match(pool: &SqlitePool, match_id: i64) -> Result<Match, AppErr
 
 /// Set one match's status (the acknowledge/ignore actions of Step 8
 /// call this with `Acknowledged`/`Ignored`). Returns the updated
-/// match; unknown id -> NotFound. Transition rules (e.g. don't let
-/// the UI un-fix something) belong to the caller — this helper just
-/// writes the status it's given.
+/// match; unknown id -> NotFound.
+///
+/// `fixed` is sync-owned: the UPDATE itself refuses to move a match
+/// OUT of it, so a concurrent sync cannot be raced by a caller's
+/// read-then-write. A fixed match yields a Validation error.
 pub async fn update_match_status(
     pool: &SqlitePool,
     match_id: i64,
     status: MatchStatus,
 ) -> Result<Match, AppError> {
     let row = sqlx::query_as::<_, MatchRow>(
-        "UPDATE matches SET status = ? WHERE id = ?
+        "UPDATE matches SET status = ? WHERE id = ? AND status != 'fixed'
          RETURNING id, asset_id, vuln_id, status, priority, first_seen",
     )
     .bind(status.as_str())
     .bind(match_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| AppError::Database(e.to_string()))?
-    .ok_or_else(|| AppError::NotFound(format!("match {match_id} not found")))?;
+    .map_err(|e| AppError::Database(e.to_string()))?;
+
+    let Some(row) = row else {
+        // Zero rows means either no such match or a fixed one. The
+        // get_match call tells them apart: Err(NotFound) propagates,
+        // a found row means the UPDATE was refused because it is fixed.
+        get_match(pool, match_id).await?;
+        return Err(AppError::Validation(
+            "match is fixed; only sync can change it".to_string(),
+        ));
+    };
 
     row_to_match(row)
+}
+
+/// Delete vulnerability rows no match references any more (their aliases
+/// cascade with them). Without this, every advisory ever seen stays in the
+/// DB forever, even after its asset is deleted. Safe by construction: the
+/// subquery covers ALL matches, so a vuln still shown anywhere survives.
+/// Called after a sync; returns how many rows were removed.
+pub async fn delete_orphan_vulnerabilities(pool: &SqlitePool) -> Result<u64, AppError> {
+    let result = sqlx::query(
+        "DELETE FROM vulnerabilities
+         WHERE id NOT IN (SELECT vuln_id FROM matches)",
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| AppError::Database(e.to_string()))?;
+
+    Ok(result.rows_affected())
 }
 
 #[cfg(test)]
@@ -1185,5 +1213,87 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)), "got: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn update_match_status_refuses_to_move_a_fixed_match() {
+        let pool = test_pool().await;
+        let asset = create_asset(&pool, &sample("serde"))
+            .await
+            .expect("asset");
+        upsert_vulnerability(&pool, &sample_vuln("GHSA-a", &[]))
+            .await
+            .expect("vuln");
+        sqlx::query(
+            "INSERT INTO matches (asset_id, vuln_id, status, priority, priority_rank)
+             VALUES (?, 'GHSA-a', 'fixed', 'Low', 3)",
+        )
+        .bind(asset.id)
+        .execute(&pool)
+        .await
+        .expect("insert match");
+        let id: i64 = sqlx::query_scalar("SELECT id FROM matches")
+            .fetch_one(&pool)
+            .await
+            .expect("id");
+
+        // The guard lives in the UPDATE itself, so it holds even if a sync
+        // fixes the match between any earlier read and this write.
+        let err = update_match_status(&pool, id, MatchStatus::Acknowledged)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::Validation(_)), "got: {err:?}");
+        assert_eq!(
+            get_match(&pool, id).await.expect("get").status,
+            MatchStatus::Fixed
+        );
+
+        // Unknown id is still NotFound, not the fixed refusal.
+        let err = update_match_status(&pool, 9999, MatchStatus::Ignored)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)), "got: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn orphan_vulnerabilities_are_deleted_but_matched_ones_kept() {
+        let pool = test_pool().await;
+        let asset = create_asset(&pool, &sample("serde"))
+            .await
+            .expect("asset");
+        upsert_vulnerability(&pool, &sample_vuln("GHSA-keep", &["CVE-KEEP"]))
+            .await
+            .expect("keep");
+        upsert_vulnerability(&pool, &sample_vuln("GHSA-orphan", &["CVE-ORPHAN"]))
+            .await
+            .expect("orphan");
+        sqlx::query(
+            "INSERT INTO matches (asset_id, vuln_id, priority, priority_rank)
+             VALUES (?, 'GHSA-keep', 'Low', 3)",
+        )
+        .bind(asset.id)
+        .execute(&pool)
+        .await
+        .expect("insert match");
+
+        let removed = delete_orphan_vulnerabilities(&pool)
+            .await
+            .expect("cleanup");
+        assert_eq!(removed, 1);
+        assert!(get_vulnerability(&pool, "GHSA-keep")
+            .await
+            .expect("get kept")
+            .is_some());
+        assert!(get_vulnerability(&pool, "GHSA-orphan")
+            .await
+            .expect("get orphan")
+            .is_none());
+        // The orphan's aliases went with it (ON DELETE CASCADE).
+        let leftover_aliases: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM vuln_aliases WHERE vuln_id = 'GHSA-orphan'")
+                .fetch_one(&pool)
+                .await
+                .expect("count aliases");
+        assert_eq!(leftover_aliases, 0);
     }
 }

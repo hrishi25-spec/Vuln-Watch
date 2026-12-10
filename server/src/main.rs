@@ -503,15 +503,10 @@ async fn patch_match(
             "status 'fixed' cannot be set via the API; it is set by sync".to_string(),
         )));
     }
-    // VW-05: `fixed` is sync-owned in the other direction too — a fixed
-    // match cannot be moved back to new/acknowledged/ignored via the API
-    // (the frontend hides actions on fixed rows; enforce it here).
-    let current = db::get_match(&state.pool, id).await?;
-    if current.status == MatchStatus::Fixed {
-        return Err(ApiError(AppError::Validation(
-            "a 'fixed' match cannot be changed via the API; it is set by sync".to_string(),
-        )));
-    }
+    // VW-05: `fixed` is sync-owned in the other direction too. The refusal
+    // lives in the UPDATE itself (db::update_match_status guards on status),
+    // so a sync fixing the match between any earlier read and this write
+    // cannot be raced. Unknown id -> 404; fixed -> 400, both from db.
     let updated = db::update_match_status(&state.pool, id, status).await?;
     Ok(Json(updated))
 }
@@ -615,7 +610,7 @@ async fn main() -> ExitCode {
     if !config.bind_addr.ip().is_loopback() {
         tracing::warn!(
             bind = %config.bind_addr,
-            "WARNING: binding a non-loopback address; this API has NO authentication"
+            "WARNING: binding a non-loopback address; this API has NO authentication, and its Host allow-list still accepts only 127.0.0.1/localhost, so other machines' browsers get 403"
         );
     }
     tracing::info!(

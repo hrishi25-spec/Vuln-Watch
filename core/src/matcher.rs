@@ -535,11 +535,10 @@ pub struct SyncReport {
 /// and — because `replace_kev_cves` is transactional and refuses
 /// empty lists — the previously stored catalog is guaranteed
 /// untouched.
-async fn refresh_kev(pool: &SqlitePool) -> Result<usize, AppError> {
-    // Note: fetch_kev_bytes builds its own client internally (Step 4
-    // API); one client build per sync is negligible next to a ~2MB
-    // download. The shared `client` in sync_all covers OSV queries.
-    let bytes = kev::fetch_kev_bytes().await?;
+async fn refresh_kev(pool: &SqlitePool, client: &reqwest::Client) -> Result<usize, AppError> {
+    // The sync's shared client is reused for KEV too: one client (and
+    // its connection pool / TLS setup) serves every external feed.
+    let bytes = kev::fetch_kev_bytes(client).await?;
     let catalog = kev::parse_kev(&bytes)?;
     db::replace_kev_cves(pool, &catalog.cve_ids).await
 }
@@ -570,7 +569,7 @@ pub async fn sync_all(pool: &SqlitePool, client: &reqwest::Client) -> SyncReport
     // VW-04: raw error text goes to tracing (server-side logs) only; the
     // report handed to clients carries a generic warning with no
     // driver/network details.
-    let kev_warning = match refresh_kev(pool).await {
+    let kev_warning = match refresh_kev(pool, client).await {
         Ok(_) => None,
         Err(e) => {
             tracing::error!(error = %e, "KEV refresh failed; keeping previous catalog");
@@ -594,13 +593,17 @@ pub async fn sync_all(pool: &SqlitePool, client: &reqwest::Client) -> SyncReport
         }
     };
 
-    // `for asset in &assets` BORROWS each asset: `assets` keeps
-    // owning the Vec for the whole loop (a failed listing above
-    // already returned), and each iteration hands `&asset.name`,
-    // `asset.ecosystem` (Copy) and `&asset` onward without cloning
-    // anything. Nothing here needs owned copies.
-    for asset in &assets {
-        tokio::time::sleep(SYNC_DELAY).await;
+    // `for (index, asset) in assets.iter().enumerate()` BORROWS each
+    // asset: `assets` keeps owning the Vec for the whole loop, and each
+    // iteration hands `&asset.name`, `asset.ecosystem` (Copy) and
+    // `&asset` onward without cloning anything.
+    for (index, asset) in assets.iter().enumerate() {
+        // Polite pause BETWEEN queries only: sleeping before the first
+        // asset would just delay the sync, and after the last wastes
+        // 200ms before the report returns.
+        if index > 0 {
+            tokio::time::sleep(SYNC_DELAY).await;
+        }
 
         // The network call is ALL that happens inline here: its
         // Result (success OR failure) is handed to
@@ -610,6 +613,15 @@ pub async fn sync_all(pool: &SqlitePool, client: &reqwest::Client) -> SyncReport
         let outcome =
             osv::query_osv_counted(client, &asset.name, asset.ecosystem, &asset.version).await;
         record_scan_outcome(pool, asset, outcome, &mut report).await;
+    }
+
+    // Drop advisories no match references any more (e.g. after an asset
+    // was deleted). Best effort: a cleanup failure is logged, never
+    // reported as a sync failure.
+    match db::delete_orphan_vulnerabilities(pool).await {
+        Ok(0) => {}
+        Ok(removed) => tracing::info!(removed, "removed orphan vulnerabilities"),
+        Err(e) => tracing::error!(error = %e, "orphan vulnerability cleanup failed"),
     }
 
     report

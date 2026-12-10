@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   errorMessage,
@@ -28,11 +28,15 @@ const FILTER_OPTIONS: ReadonlyArray<{ value: MatchFilter; label: string }> = [
 async function fetchMatchesForFilter(
   filter: MatchFilter,
   assetId: number | undefined,
+  signal?: AbortSignal,
 ): Promise<MatchDetail[]> {
-  return listMatches({
-    asset_id: assetId,
-    status: filter === "active" ? undefined : filter,
-  });
+  return listMatches(
+    {
+      asset_id: assetId,
+      status: filter === "active" ? undefined : filter,
+    },
+    signal,
+  );
 }
 
 function SyncReportSummary({
@@ -168,7 +172,10 @@ export function DashboardView() {
 
   const assetId = assetFilter === "" ? undefined : Number(assetFilter);
 
-  const assetsQuery = useQuery({ queryKey: ["assets"], queryFn: listAssets });
+  const assetsQuery = useQuery({
+    queryKey: ["assets"],
+    queryFn: ({ signal }) => listAssets(signal),
+  });
 
   // VW-14: fall back to "all assets" if the selected asset disappeared.
   const effectiveAssetId =
@@ -180,7 +187,11 @@ export function DashboardView() {
 
   const matchesQuery = useQuery({
     queryKey: ["matches", filter, effectiveAssetId ?? null],
-    queryFn: () => fetchMatchesForFilter(filter, effectiveAssetId),
+    queryFn: ({ signal }) =>
+      fetchMatchesForFilter(filter, effectiveAssetId, signal),
+    // Keep the current table visible while a new filter loads instead of
+    // blanking to a loading state (the data is replaced, never merged).
+    placeholderData: keepPreviousData,
   });
 
   const syncMutation = useMutation({

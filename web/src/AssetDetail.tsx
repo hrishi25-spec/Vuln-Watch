@@ -23,12 +23,15 @@ export function AssetDetailView({
   onBack: () => void;
   onGoToDashboard: () => void;
 }) {
-  const assetsQuery = useQuery({ queryKey: ["assets"], queryFn: listAssets });
+  const assetsQuery = useQuery({
+    queryKey: ["assets"],
+    queryFn: ({ signal }) => listAssets(signal),
+  });
   const asset = assetsQuery.data?.find((a) => a.id === assetId);
 
   const matchesQuery = useQuery({
     queryKey: ["matches", "asset", assetId],
-    queryFn: () => listAssetMatches(assetId),
+    queryFn: ({ signal }) => listAssetMatches(assetId, signal),
   });
 
   const matches = matchesQuery.data;

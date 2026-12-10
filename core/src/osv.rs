@@ -34,6 +34,11 @@ pub const OSV_QUERY_URL: &str = "https://api.osv.dev/v1/query";
 /// responses at 32 MiB server-side; we stay under that).
 const MAX_OSV_PAGE_BYTES: usize = 32 * 1024 * 1024;
 
+/// Aggregate cap across all pages of ONE query. The per-page cap alone
+/// still allows MAX_PAGES × 32 MiB in memory; this bounds the whole scan.
+/// Personal-scale OSV answers are kilobytes, so 64 MiB is generous.
+const MAX_OSV_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
 /// Hard stop on pagination: a runaway token loop must terminate.
 const MAX_PAGES: usize = 10;
 
@@ -92,6 +97,7 @@ pub async fn query_osv_counted(
     let mut skipped_records = 0usize;
     let mut page_token: Option<String> = None;
     let mut pages_fetched: usize = 0;
+    let mut total_bytes: usize = 0;
 
     loop {
         let bytes = fetch_page(
@@ -102,6 +108,7 @@ pub async fn query_osv_counted(
             page_token.as_deref(),
         )
         .await?;
+        add_page_bytes(&mut total_bytes, bytes.len())?;
         let page = parse_osv_response(&bytes, asset_name, ecosystem)?;
         pages_fetched += 1;
         skipped_records += page.skipped;
@@ -337,6 +344,21 @@ fn record_to_vulnerability(
         source: "osv".to_string(),
         aliases,
     })
+}
+
+/// Add one page's byte count to the running total. `Err` once the
+/// aggregate cap is crossed: like the pagination limit, an oversized
+/// multi-page answer is treated as a FAILED query so the caller touches
+/// no matches instead of applying a partial scan. Pure, so the limit
+/// logic is testable without a network.
+fn add_page_bytes(total: &mut usize, page_bytes: usize) -> Result<(), AppError> {
+    *total += page_bytes;
+    if *total > MAX_OSV_TOTAL_BYTES {
+        return Err(AppError::Network(format!(
+            "OSV response exceeded the total size limit of {MAX_OSV_TOTAL_BYTES} bytes across pages; treating the query as failed"
+        )));
+    }
+    Ok(())
 }
 
 /// Decide whether to follow another page. Pure, so the loop's stopping
@@ -648,6 +670,21 @@ mod tests {
                 "pages={pages} got: {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn aggregate_page_cap_rejects_a_multi_page_result_without_partial_scan() {
+        // Two full pages fit exactly under the aggregate cap...
+        let mut total = 0;
+        assert!(add_page_bytes(&mut total, MAX_OSV_PAGE_BYTES).is_ok());
+        assert!(add_page_bytes(&mut total, MAX_OSV_PAGE_BYTES).is_ok());
+        assert_eq!(total, MAX_OSV_TOTAL_BYTES);
+        // ...but one more byte is Err: the caller treats the query as
+        // failed and touches no matches (same path as pagination truncation).
+        assert!(matches!(
+            add_page_bytes(&mut total, 1),
+            Err(AppError::Network(_))
+        ));
     }
 
     #[test]
