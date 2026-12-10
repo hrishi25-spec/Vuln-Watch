@@ -373,17 +373,25 @@ pub async fn apply_scan_results(
 
     for group in &groups {
         // Upsert every member on THIS transaction's connection and
-        // merge the recomputed in_kev flags (OR: any member exploited
-        // => the issue is exploited).
+        // merge the facts used for BOTH priority and display: in_kev is
+        // OR-ed (any member exploited => the issue is exploited), any
+        // member's fix counts, and the label merge is shared with
+        // compute_priority. The merged facts are stored on the match
+        // below, so the dashboard can never show "Update Now" next to
+        // "No fix listed" (or a Critical row without its KEV pill) just
+        // because the representative record lacked the fact.
         let mut merged_in_kev = false;
         let mut merged_has_fix = false;
+        let mut merged_fixed_versions: BTreeSet<&str> = BTreeSet::new();
         for &idx in &group.member_indices {
             let member_in_kev = db::upsert_vulnerability_on(&mut tx, &vulns[idx]).await?;
             merged_in_kev |= member_in_kev;
             merged_has_fix |= vulns[idx].has_fix();
+            merged_fixed_versions.extend(vulns[idx].fixed_versions.iter().map(String::as_str));
         }
 
-        let priority = compute_priority(merged_in_kev, merged_label(group, vulns), merged_has_fix);
+        let label = merged_label(group, vulns);
+        let priority = compute_priority(merged_in_kev, label, merged_has_fix);
         let rep_id = representative_id(group, vulns, &existing_match_vuln_ids);
         surviving.insert(rep_id);
 
@@ -409,16 +417,22 @@ pub async fn apply_scan_results(
 
         // The match upsert. On insert: status defaults to 'new',
         // first_seen to now (schema defaults — we don't set them).
-        // On conflict: ONLY priority/priority_rank refresh from the
-        // new scan; status is preserved verbatim EXCEPT Fixed -> New
-        // (the CASE), and first_seen is never mentioned, so the
-        // original sighting time survives every re-sync.
+        // On conflict: priority/rank AND the merged display facts
+        // refresh from the new scan; status is preserved verbatim
+        // EXCEPT Fixed -> New (the CASE), and first_seen is never
+        // mentioned, so the original sighting time survives every
+        // re-sync.
         sqlx::query(
-            "INSERT INTO matches (asset_id, vuln_id, priority, priority_rank)
-             VALUES (?, ?, ?, ?)
+            "INSERT INTO matches
+                 (asset_id, vuln_id, priority, priority_rank,
+                  in_kev, severity, fixed_versions)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(asset_id, vuln_id) DO UPDATE SET
                  priority = excluded.priority,
                  priority_rank = excluded.priority_rank,
+                 in_kev = excluded.in_kev,
+                 severity = excluded.severity,
+                 fixed_versions = excluded.fixed_versions,
                  status = CASE WHEN matches.status = 'fixed'
                                THEN 'new' ELSE matches.status END",
         )
@@ -426,6 +440,15 @@ pub async fn apply_scan_results(
         .bind(rep_id)
         .bind(priority.as_str())
         .bind(priority.rank())
+        .bind(if merged_in_kev { 1 } else { 0 })
+        .bind(label)
+        .bind(
+            merged_fixed_versions
+                .iter()
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
         .execute(&mut *tx)
         .await
         .map_err(db_err)?;
@@ -868,6 +891,62 @@ mod tests {
             .await
             .expect("get pysec")
             .is_some());
+    }
+
+    #[tokio::test]
+    async fn merged_facts_are_stored_on_the_match_for_display() {
+        // The representative (smallest id) carries none of the actionable
+        // facts; its duplicate does. Priority already used the merged facts,
+        // but the dashboard used to render only the representative record:
+        // "Update Now" next to "No fix listed", and no KEV pill on a
+        // Critical row. The match must store the merged facts.
+        let pool = test_pool().await;
+        let asset = create(&pool, "requests").await;
+        db::replace_kev_cves(&pool, &["CVE-2".to_string()])
+            .await
+            .expect("seed kev");
+
+        let rep = vuln("GHSA-aaaa", &["SHARED", "CVE-1"], None, &[]);
+        let sibling = vuln(
+            "PYSEC-2026-222",
+            &["SHARED", "CVE-2"],
+            Some("HIGH"),
+            &["1.0.1"],
+        );
+        let outcome = apply_scan_results(&pool, &asset, &[rep, sibling])
+            .await
+            .expect("apply");
+        assert_eq!(outcome.new_matches, 1);
+
+        let detail = only_match(&pool, asset.id).await;
+        assert_eq!(detail.vuln_id, "GHSA-aaaa"); // representative unchanged
+        assert_eq!(detail.priority, Priority::Critical); // KEV via the sibling
+        assert!(detail.vulnerability.in_kev);
+        assert_eq!(detail.vulnerability.severity.as_deref(), Some("HIGH"));
+        assert_eq!(
+            detail.vulnerability.fixed_versions,
+            vec!["1.0.1".to_string()]
+        );
+        assert!(detail.vulnerability.has_fix());
+
+        // Re-sync refreshes the stored merged facts on conflict too.
+        let rep = vuln("GHSA-aaaa", &["SHARED", "CVE-1"], None, &[]);
+        let sibling = vuln(
+            "PYSEC-2026-222",
+            &["SHARED", "CVE-2"],
+            Some("MODERATE"),
+            &["1.0.2"],
+        );
+        apply_scan_results(&pool, &asset, &[rep, sibling])
+            .await
+            .expect("apply 2");
+        let detail = only_match(&pool, asset.id).await;
+        assert_eq!(detail.vulnerability.severity.as_deref(), Some("MODERATE"));
+        assert_eq!(
+            detail.vulnerability.fixed_versions,
+            vec!["1.0.2".to_string()]
+        );
+        assert!(detail.vulnerability.in_kev);
     }
 
     #[tokio::test]

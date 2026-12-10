@@ -503,6 +503,9 @@ pub async fn get_vulnerability(
 /// One joined row for `list_matches`. Every column is aliased to a
 /// unique name: three tables each have an `id`, and sqlx's `FromRow`
 /// matches by column name, so unaliased duplicates would collide.
+/// The `match_*` display facts (KEV flag, severity label, fixed
+/// versions) are the MERGED values stored by `apply_scan_results`,
+/// not just the representative vulnerability's own fields.
 #[derive(Debug, FromRow)]
 struct MatchDetailRow {
     match_id: i64,
@@ -511,6 +514,9 @@ struct MatchDetailRow {
     status: String,
     priority: String,
     first_seen: DateTime<Utc>,
+    match_in_kev: i64,
+    match_severity: Option<String>,
+    match_fixed_versions: String,
     asset_pk: i64,
     asset_name: String,
     asset_ecosystem: String,
@@ -520,10 +526,7 @@ struct MatchDetailRow {
     vuln_summary: String,
     vuln_published: Option<DateTime<Utc>>,
     vuln_modified: Option<DateTime<Utc>>,
-    vuln_severity: Option<String>,
     vuln_cvss_vector: Option<String>,
-    vuln_in_kev: i64,
-    vuln_fixed_versions: String,
     vuln_source: String,
 }
 
@@ -548,10 +551,10 @@ fn row_to_match_detail(row: MatchDetailRow, aliases: Vec<String>) -> Result<Matc
             summary: row.vuln_summary,
             published: row.vuln_published,
             modified: row.vuln_modified,
-            severity: row.vuln_severity,
+            severity: row.match_severity,
             cvss_vector: row.vuln_cvss_vector,
-            in_kev: row.vuln_in_kev != 0,
-            fixed_versions: split_fixed_versions(&row.vuln_fixed_versions),
+            in_kev: row.match_in_kev != 0,
+            fixed_versions: split_fixed_versions(&row.match_fixed_versions),
             source: row.vuln_source,
             aliases,
         },
@@ -602,6 +605,9 @@ pub async fn list_matches(
                 m.status AS status,
                 m.priority AS priority,
                 m.first_seen AS first_seen,
+                m.in_kev AS match_in_kev,
+                m.severity AS match_severity,
+                m.fixed_versions AS match_fixed_versions,
                 a.id AS asset_pk,
                 a.name AS asset_name,
                 a.ecosystem AS asset_ecosystem,
@@ -611,10 +617,7 @@ pub async fn list_matches(
                 v.summary AS vuln_summary,
                 v.published AS vuln_published,
                 v.modified AS vuln_modified,
-                v.severity AS vuln_severity,
                 v.cvss_vector AS vuln_cvss_vector,
-                v.in_kev AS vuln_in_kev,
-                v.fixed_versions AS vuln_fixed_versions,
                 v.source AS vuln_source
          FROM matches m
          JOIN assets a ON a.id = m.asset_id

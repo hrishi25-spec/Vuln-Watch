@@ -1,11 +1,30 @@
 /* Tailwind CSS v4: the Vite plugin (vite.config.ts) generates utilities
-   from the class names used in sources. This one import is the whole setup. */
+   from the class names used in sources. */
 @import "tailwindcss";
+
+@layer base {
+  html {
+    background-color: #f4f6f9;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-height: 100vh;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  ::selection {
+    background-color: #dbeafe;
+    color: #1e3a8a;
+  }
+}
 
 /* VW-17: a visible keyboard-focus indicator on every interactive
    element (buttons, links, inputs, selects, focusable spans), instead
    of relying on per-element utility classes or browser defaults. */
 :focus-visible {
-  outline: 2px solid #1d4ed8;
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
 }

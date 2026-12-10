@@ -10,24 +10,7 @@ import {
 } from "./api";
 import type { Asset, Ecosystem, NewAssetInput } from "./api";
 import { formatDate } from "./format";
-
-/**
- * The Watchlist view: assets table + add/edit form + delete.
- *
- * React ideas used here (beginner tour):
- * - A *component* is a function returning JSX (HTML-like markup).
- *   `WatchlistView` is the page, `AssetRow` below is a smaller piece.
- * - *Props* are how a parent passes values DOWN to a child:
- *   `<AssetRow asset={a} onEdit={...} />` — the child receives an
- *   object of props and must not mutate them.
- * - *State* (`useState`) is data a component remembers between
- *   renders. Changing state re-renders the component with new values.
- *   Form fields are *controlled*: input value = state, onChange writes state.
- * - There is deliberately NO `useEffect` for fetching: TanStack
- *   Query's `useQuery` hook owns the fetch/cache lifecycle. We read
- *   its result (`data` / `isLoading` / `isError`) and use mutations
- *   (`useMutation`) for writes, invalidating cached queries after.
- */
+import { EcosystemBadge, ErrorBanner, LoadingState } from "./ui";
 
 const ECOSYSTEMS: Ecosystem[] = ["PyPI", "npm", "crates.io", "Go"];
 
@@ -38,8 +21,7 @@ interface AssetFormState {
   notes: string;
 }
 
-/** VW-15: the edit target captured at submit time, so a late onSuccess
- * can tell whether the form is still editing that same asset. */
+/** VW-15: capture edit target at submit time so late callbacks check currency. */
 interface SaveVariables {
   targetId: number | null;
   input: NewAssetInput;
@@ -58,28 +40,19 @@ export function WatchlistView({
   onViewAsset: (asset: Asset) => void;
 }) {
   const queryClient = useQueryClient();
-
-  // Server-state query: cached by the query key ["assets"]. React
-  // Query dedupes/refetches automatically; isLoading/isError describe it.
   const assetsQuery = useQuery({ queryKey: ["assets"], queryFn: listAssets });
 
-  // UI state: what is typed in the form, and whether we are editing.
   const [form, setForm] = useState<AssetFormState>(EMPTY_FORM);
   const [editingId, setEditingIdState] = useState<number | null>(null);
-  // Ref mirror of editingId, kept in sync by changeEditingId, so async
-  // mutation callbacks can read the CURRENT edit target at settle time
-  // rather than the render closure they were created in (VW-15).
   const editingIdRef = useRef<number | null>(null);
   function changeEditingId(id: number | null) {
     editingIdRef.current = id;
     setEditingIdState(id);
   }
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // After a successful write, tell React Query the cached lists are
-  // stale and should be refetched (assets AND matches — deleting an
-  // asset also removes its matches).
   function invalidateLists() {
     void queryClient.invalidateQueries({ queryKey: ["assets"] });
     void queryClient.invalidateQueries({ queryKey: ["matches"] });
@@ -90,8 +63,7 @@ export function WatchlistView({
       targetId === null ? createAsset(input) : updateAsset(targetId, input),
     onSuccess: (_data, variables) => {
       invalidateLists();
-      // VW-15: only reset the form if it is still editing the asset this
-      // save targeted — never wipe a newer edit begun in the meantime.
+      // VW-15: only reset form if still editing the same asset.
       if (variables.targetId === editingIdRef.current) {
         setForm(EMPTY_FORM);
         changeEditingId(null);
@@ -105,25 +77,29 @@ export function WatchlistView({
     mutationFn: (id: number) => deleteAsset(id),
     onSuccess: (_data, deletedId) => {
       invalidateLists();
+      setConfirmDeleteId(null);
       if (editingIdRef.current === deletedId) {
         setForm(EMPTY_FORM);
         changeEditingId(null);
       }
     },
-    onError: (err) => setDeleteError(errorMessage(err)),
+    onError: (err) => {
+      setConfirmDeleteId(null);
+      setDeleteError(errorMessage(err));
+    },
   });
 
-  // VW-15: while a save or delete is in flight, the form and the row
-  // actions are gated so edits/deletes cannot retarget or race it.
+  // VW-15: gate form and row actions while a save or delete is in flight.
   const formBusy = saveMutation.isPending || deleteMutation.isPending;
 
   function handleSubmit(event: FormEvent) {
-    event.preventDefault(); // stop the browser's full-page form submission
+    event.preventDefault();
     setFormError(null);
     saveMutation.mutate({ targetId: editingId, input: form });
   }
 
   function beginEdit(asset: Asset) {
+    setConfirmDeleteId(null);
     changeEditingId(asset.id);
     setForm({
       name: asset.name,
@@ -141,11 +117,7 @@ export function WatchlistView({
     setFormError(null);
   }
 
-  function handleDelete(asset: Asset) {
-    const confirmed = window.confirm(
-      `Delete ${asset.name} (${asset.ecosystem} ${asset.version})?\nIts matches will also be removed.`,
-    );
-    if (!confirmed) return;
+  function confirmDelete(asset: Asset) {
     setDeleteError(null);
     deleteMutation.mutate(asset.id);
   }
@@ -153,228 +125,423 @@ export function WatchlistView({
   const assets = assetsQuery.data;
 
   return (
-    <section className="space-y-6">
-      <h2 className="text-xl font-semibold">Watchlist</h2>
-
-      {assetsQuery.isLoading && <p role="status">Loading assets…</p>}
-
-      {assetsQuery.isError && (
-        <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-red-800">
-          <p>Couldn&apos;t load assets: {errorMessage(assetsQuery.error)}</p>
-          <button
-            type="button"
-            className="mt-2 rounded border border-red-300 bg-white px-2 py-1 text-sm"
-            onClick={() => void assetsQuery.refetch()}
-          >
-            Retry
-          </button>
+    <section className="space-y-5">
+      <div>
+        <div className="flex items-center gap-2.5">
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">
+            Watchlist
+          </h2>
+          {assets !== undefined && (
+            <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-xs font-medium tabular-nums text-slate-600 shadow-2xs">
+              {assets.length} {assets.length === 1 ? "asset" : "assets"}
+            </span>
+          )}
         </div>
-      )}
+        <p className="mt-0.5 text-sm text-slate-500">
+          Software dependencies monitored against OSV.dev and CISA KEV.
+        </p>
+      </div>
 
-      {deleteError !== null && (
-        <div role="alert" className="rounded border border-red-300 bg-red-50 p-3 text-red-800">
-          {deleteError}
+      {deleteError !== null && <ErrorBanner message={deleteError} />}
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+        <div className="space-y-4">
+          {assetsQuery.isLoading && <LoadingState label="Loading watched assets…" />}
+
+          {assetsQuery.isError && (
+            <ErrorBanner
+              message={`Couldn't load assets: ${errorMessage(assetsQuery.error)}`}
+              onRetry={() => void assetsQuery.refetch()}
+            />
+          )}
+
+          {!assetsQuery.isLoading && !assetsQuery.isError && assets !== undefined && (
+            assets.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center shadow-xs">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Your watchlist is empty
+                </h3>
+                <p className="mt-1 text-sm text-slate-500">
+                  Add your first package and exact version using the form to start
+                  tracking advisories.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+                {/* Desktop table */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        <th scope="col" className="py-3 pl-4 pr-4">
+                          Package
+                        </th>
+                        <th scope="col" className="py-3 pr-4">
+                          Ecosystem
+                        </th>
+                        <th scope="col" className="py-3 pr-4">
+                          Version
+                        </th>
+                        <th scope="col" className="py-3 pr-4">
+                          Notes
+                        </th>
+                        <th scope="col" className="py-3 pr-4">
+                          Added
+                        </th>
+                        <th scope="col" className="py-3 pr-4 text-right">
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/80">
+                      {assets.map((asset) => {
+                        const isConfirming = confirmDeleteId === asset.id;
+                        const isEditing = editingId === asset.id;
+                        return (
+                          <tr
+                            key={asset.id}
+                            className={`transition-colors ${
+                              isConfirming
+                                ? "bg-red-50/70"
+                                : isEditing
+                                  ? "bg-blue-50/60"
+                                  : "hover:bg-slate-50/70"
+                            }`}
+                          >
+                            <td className="py-3.5 pl-4 pr-4 font-semibold text-slate-900">
+                              <button
+                                type="button"
+                                disabled={formBusy}
+                                onClick={() => onViewAsset(asset)}
+                                className="text-left text-slate-900 transition-colors hover:text-blue-700 hover:underline disabled:opacity-50"
+                              >
+                                {asset.name}
+                              </button>
+                            </td>
+                            <td className="whitespace-nowrap py-3.5 pr-4">
+                              <EcosystemBadge ecosystem={asset.ecosystem} />
+                            </td>
+                            <td className="whitespace-nowrap py-3.5 pr-4">
+                              <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs text-slate-800">
+                                {asset.version}
+                              </span>
+                            </td>
+                            <td className="max-w-xs py-3.5 pr-4 text-xs text-slate-600">
+                              {asset.notes ? (
+                                <span className="line-clamp-2">{asset.notes}</span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap py-3.5 pr-4 font-mono text-xs tabular-nums text-slate-500">
+                              {formatDate(asset.created_at)}
+                            </td>
+                            <td className="whitespace-nowrap py-3.5 pr-4 text-right">
+                              {isConfirming ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <span className="mr-1 text-xs font-medium text-red-800">
+                                    Remove?
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={formBusy}
+                                    aria-label={`Confirm delete ${asset.name}`}
+                                    onClick={() => confirmDelete(asset)}
+                                    className="rounded-md bg-red-700 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-red-800 disabled:opacity-50"
+                                  >
+                                    {deleteMutation.isPending ? "Removing…" : "Delete"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={formBusy}
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={formBusy}
+                                    aria-label={`Details for ${asset.name}`}
+                                    onClick={() => onViewAsset(asset)}
+                                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50"
+                                  >
+                                    Details
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={formBusy}
+                                    aria-label={`Edit ${asset.name}`}
+                                    onClick={() => beginEdit(asset)}
+                                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={formBusy}
+                                    aria-label={`Delete ${asset.name}`}
+                                    onClick={() => setConfirmDeleteId(asset.id)}
+                                    className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 shadow-2xs transition-colors hover:border-red-300 hover:bg-red-50 disabled:opacity-50"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile cards */}
+                <div className="divide-y divide-slate-200 md:hidden">
+                  {assets.map((asset) => {
+                    const isConfirming = confirmDeleteId === asset.id;
+                    return (
+                      <article
+                        key={asset.id}
+                        className={`space-y-3 p-4 ${isConfirming ? "bg-red-50/70" : ""}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={formBusy}
+                              onClick={() => onViewAsset(asset)}
+                              className="text-base font-semibold text-slate-900 hover:text-blue-700 hover:underline"
+                            >
+                              {asset.name}
+                            </button>
+                            <EcosystemBadge ecosystem={asset.ecosystem} />
+                            <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-xs text-slate-800">
+                              {asset.version}
+                            </span>
+                          </div>
+                          <span className="font-mono text-xs tabular-nums text-slate-500">
+                            {formatDate(asset.created_at)}
+                          </span>
+                        </div>
+
+                        {asset.notes && (
+                          <p className="text-xs leading-relaxed text-slate-600">
+                            {asset.notes}
+                          </p>
+                        )}
+
+                        {isConfirming ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-white p-2.5">
+                            <span className="text-xs font-medium text-red-800">
+                              Remove asset and its matches?
+                            </span>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                disabled={formBusy}
+                                aria-label={`Confirm delete ${asset.name}`}
+                                onClick={() => confirmDelete(asset)}
+                                className="rounded-md bg-red-700 px-2.5 py-1 text-xs font-medium text-white"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                disabled={formBusy}
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              disabled={formBusy}
+                              aria-label={`Details for ${asset.name}`}
+                              onClick={() => onViewAsset(asset)}
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
+                            >
+                              Details
+                            </button>
+                            <button
+                              type="button"
+                              disabled={formBusy}
+                              aria-label={`Edit ${asset.name}`}
+                              onClick={() => beginEdit(asset)}
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={formBusy}
+                              aria-label={`Delete ${asset.name}`}
+                              onClick={() => setConfirmDeleteId(asset.id)}
+                              className="rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            )
+          )}
         </div>
-      )}
 
-      {!assetsQuery.isLoading && !assetsQuery.isError && assets !== undefined && (
-        <>
-          {assets.length === 0 ? (
-            <p className="text-neutral-600">No assets yet. Add your first one below.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-neutral-300">
-                    <th scope="col" className="py-2 pr-4">Name</th>
-                    <th scope="col" className="py-2 pr-4">Ecosystem</th>
-                    <th scope="col" className="py-2 pr-4">Version</th>
-                    <th scope="col" className="py-2 pr-4">Notes</th>
-                    <th scope="col" className="py-2 pr-4">Added</th>
-                    <th scope="col" className="py-2">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {assets.map((asset) => (
-                    <AssetRow
-                      key={asset.id}
-                      asset={asset}
-                      onEdit={beginEdit}
-                      onDelete={handleDelete}
-                      onSelect={onViewAsset}
-                      actionsDisabled={formBusy}
-                    />
-                  ))}
-                </tbody>
-              </table>
+        <form
+          onSubmit={handleSubmit}
+          className={`space-y-4 rounded-xl border bg-white p-5 shadow-xs lg:sticky lg:top-6 ${
+            editingId !== null
+              ? "border-blue-300 ring-1 ring-blue-100"
+              : "border-slate-200"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                {editingId === null ? "Add watched asset" : "Edit asset"}
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {editingId === null
+                  ? "Track an exact package release for CVEs."
+                  : "Update package coordinates or notes."}
+              </p>
             </div>
-          )}
-        </>
-      )}
+            {editingId !== null && (
+              <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-800">
+                Editing
+              </span>
+            )}
+          </div>
 
-      <form
-        onSubmit={handleSubmit}
-        className="max-w-xl space-y-3 rounded border border-neutral-300 p-4"
-      >
-        <h3 className="font-medium">
-          {editingId === null ? "Add an asset" : "Edit asset"}
-        </h3>
-
-        {formError !== null && (
-          <p role="alert" className="rounded border border-red-300 bg-red-50 p-2 text-red-800">
-            {formError}
-          </p>
-        )}
-
-        <div>
-          <label htmlFor="asset-name" className="block text-sm font-medium">
-            Package name
-          </label>
-          <input
-            id="asset-name"
-            disabled={formBusy}
-            className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 disabled:opacity-50"
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            placeholder="lodash"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="asset-ecosystem" className="block text-sm font-medium">
-            Ecosystem
-          </label>
-          <select
-            id="asset-ecosystem"
-            disabled={formBusy}
-            className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 disabled:opacity-50"
-            value={form.ecosystem}
-            onChange={(e) =>
-              // The only options are valid ecosystems, so this cast is safe.
-              setForm({ ...form, ecosystem: e.target.value as Ecosystem })
-            }
-          >
-            {ECOSYSTEMS.map((eco) => (
-              <option key={eco} value={eco}>
-                {eco}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label htmlFor="asset-version" className="block text-sm font-medium">
-            Version (exact)
-          </label>
-          <input
-            id="asset-version"
-            disabled={formBusy}
-            className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 disabled:opacity-50"
-            value={form.version}
-            onChange={(e) => setForm({ ...form, version: e.target.value })}
-            placeholder="4.17.20"
-          />
-        </div>
-
-        <div>
-          <label htmlFor="asset-notes" className="block text-sm font-medium">
-            Notes (optional)
-          </label>
-          <textarea
-            id="asset-notes"
-            disabled={formBusy}
-            rows={2}
-            className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 disabled:opacity-50"
-            value={form.notes}
-            onChange={(e) => setForm({ ...form, notes: e.target.value })}
-          />
-        </div>
-
-        <div className="flex gap-2">
-          <button
-            type="submit"
-            disabled={formBusy}
-            className="rounded bg-neutral-900 px-3 py-1.5 text-white disabled:opacity-50"
-          >
-            {saveMutation.isPending
-              ? "Saving…"
-              : editingId === null
-                ? "Add asset"
-                : "Save changes"}
-          </button>
-          {editingId !== null && (
-            <button
-              type="button"
-              disabled={formBusy}
-              onClick={cancelEdit}
-              className="rounded border border-neutral-300 px-3 py-1.5 disabled:opacity-50"
+          {formError !== null && (
+            <p
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
             >
-              Cancel
-            </button>
+              {formError}
+            </p>
           )}
-        </div>
-      </form>
-    </section>
-  );
-}
 
-/**
- * One table row. Props are read-only values/callbacks passed from
- * the parent: the asset to show, and what to do on Edit/Delete.
- * (All text is rendered as plain React text — never raw HTML.)
- */
-function AssetRow({
-  asset,
-  onEdit,
-  onDelete,
-  onSelect,
-  actionsDisabled,
-}: {
-  asset: Asset;
-  onEdit: (asset: Asset) => void;
-  onDelete: (asset: Asset) => void;
-  onSelect: (asset: Asset) => void;
-  // VW-15: all row actions gate on save/delete pending, not just Delete.
-  actionsDisabled: boolean;
-}) {
-  return (
-    <tr className="border-b border-neutral-200">
-      <td className="py-2 pr-4 font-medium">{asset.name}</td>
-      <td className="py-2 pr-4">{asset.ecosystem}</td>
-      <td className="py-2 pr-4">{asset.version}</td>
-      <td className="py-2 pr-4 text-neutral-600">{asset.notes}</td>
-      <td className="py-2 pr-4">{formatDate(asset.created_at)}</td>
-      <td className="py-2">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={actionsDisabled}
-            aria-label={`Details for ${asset.name}`}
-            className="rounded border border-neutral-300 px-2 py-1 text-sm disabled:opacity-50"
-            onClick={() => onSelect(asset)}
-          >
-            Details
-          </button>
-          <button
-            type="button"
-            disabled={actionsDisabled}
-            aria-label={`Edit ${asset.name}`}
-            className="rounded border border-neutral-300 px-2 py-1 text-sm disabled:opacity-50"
-            onClick={() => onEdit(asset)}
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            className="rounded border border-red-300 px-2 py-1 text-sm text-red-700 disabled:opacity-50"
-            disabled={actionsDisabled}
-            aria-label={`Delete ${asset.name}`}
-            onClick={() => onDelete(asset)}
-          >
-            Delete
-          </button>
-        </div>
-      </td>
-    </tr>
+          <div>
+            <label
+              htmlFor="asset-name"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Package name
+            </label>
+            <input
+              id="asset-name"
+              disabled={formBusy}
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs placeholder:text-slate-400 hover:border-slate-400 disabled:opacity-50"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="lodash"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="asset-ecosystem"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Ecosystem
+              </label>
+              <select
+                id="asset-ecosystem"
+                disabled={formBusy}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs hover:border-slate-400 disabled:opacity-50"
+                value={form.ecosystem}
+                onChange={(e) =>
+                  setForm({ ...form, ecosystem: e.target.value as Ecosystem })
+                }
+              >
+                {ECOSYSTEMS.map((eco) => (
+                  <option key={eco} value={eco}>
+                    {eco}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="asset-version"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Version (exact)
+              </label>
+              <input
+                id="asset-version"
+                disabled={formBusy}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 shadow-2xs placeholder:text-slate-400 hover:border-slate-400 disabled:opacity-50"
+                value={form.version}
+                onChange={(e) => setForm({ ...form, version: e.target.value })}
+                placeholder="4.17.20"
+              />
+            </div>
+          </div>
+
+          <p className="-mt-2 text-[11px] text-slate-500">
+            Exact pinned release only (no <code className="font-mono">&gt;=</code>{" "}
+            or <code className="font-mono">^</code> ranges).
+          </p>
+
+          <div>
+            <label
+              htmlFor="asset-notes"
+              className="block text-xs font-semibold text-slate-700"
+            >
+              Notes <span className="font-normal text-slate-400">(optional)</span>
+            </label>
+            <textarea
+              id="asset-notes"
+              disabled={formBusy}
+              rows={3}
+              placeholder="Service owner, environment, or upgrade notes…"
+              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-2xs placeholder:text-slate-400 hover:border-slate-400 disabled:opacity-50"
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+            />
+          </div>
+
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="submit"
+              disabled={formBusy}
+              className="flex-1 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saveMutation.isPending
+                ? "Saving…"
+                : editingId === null
+                  ? "Add asset"
+                  : "Save changes"}
+            </button>
+            {editingId !== null && (
+              <button
+                type="button"
+                disabled={formBusy}
+                onClick={cancelEdit}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+    </section>
   );
 }
