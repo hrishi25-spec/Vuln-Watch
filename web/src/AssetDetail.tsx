@@ -140,7 +140,9 @@ export function AssetDetailView({
               matches !== undefined &&
               (matches.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-10 text-center">
-                  <ShieldCheckIcon />
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-success-bg">
+                    <ShieldCheckIcon className="h-7 w-7 text-success" />
+                  </span>
                   <h4 className="mt-3 text-sm font-semibold text-ink">
                     No active matches for {asset.name}
                   </h4>

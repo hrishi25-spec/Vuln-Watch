@@ -378,25 +378,29 @@ export function MatchTable({
                 <Fragment key={match.id}>
                   <tr className="group align-top transition-colors hover:bg-subtle">
                     <td className="max-w-[420px] min-w-[220px] py-3.5 pl-4 pr-4">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex gap-1.5">
                         <button
                           type="button"
                           aria-expanded={isExpanded}
                           aria-label={`Inspect advisory details for ${match.vulnerability.id}`}
                           onClick={() => toggleExpanded(match.id)}
-                          className="-ml-1 inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-border hover:text-ink"
+                          className="-ml-1 mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-border hover:text-ink"
                         >
                           <ChevronIcon expanded={isExpanded} />
                         </button>
-                        <VulnerabilityId id={match.vulnerability.id} />
-                        {match.vulnerability.in_kev && <KevPill />}
-                        <AliasChips aliases={match.vulnerability.aliases} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <VulnerabilityId id={match.vulnerability.id} />
+                            {match.vulnerability.in_kev && <KevPill />}
+                            <AliasChips aliases={match.vulnerability.aliases} />
+                          </div>
+                          <p
+                            className={`mt-1.5 text-[13px] leading-relaxed text-muted ${!isExpanded ? "line-clamp-2" : ""}`}
+                          >
+                            <SummaryText text={match.vulnerability.summary} />
+                          </p>
+                        </div>
                       </div>
-                      <p
-                        className={`mt-1.5 pl-5 text-[13px] leading-relaxed text-muted ${!isExpanded ? "line-clamp-2" : ""}`}
-                      >
-                        <SummaryText text={match.vulnerability.summary} />
-                      </p>
                     </td>
 
                     <td className="whitespace-nowrap py-3.5 pr-4">

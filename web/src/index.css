@@ -189,6 +189,24 @@
     background-color: var(--accent-bg);
     color: var(--ink);
   }
+
+  /* Thin, token-coloured scrollbars (page + table scrollers) instead
+     of the chunky default OS chrome. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background-color: transparent;
+  }
 }
 
 /* VW-17: visible keyboard-focus indicator on every interactive element. */

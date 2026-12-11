@@ -245,13 +245,13 @@ export function SyncIcon({ spinning = false }: { spinning?: boolean }) {
   );
 }
 
-export function SearchIcon() {
+export function SearchIcon({ className = "h-4 w-4 shrink-0 text-muted" }: { className?: string }) {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 16 16"
       fill="none"
-      className="h-4 w-4 shrink-0 text-muted"
+      className={className}
     >
       <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
       <path
@@ -316,13 +316,13 @@ export function ExternalLinkIcon() {
   );
 }
 
-export function ShieldCheckIcon() {
+export function ShieldCheckIcon({ className = "h-10 w-10 text-success" }: { className?: string }) {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 24 24"
       fill="none"
-      className="h-10 w-10 text-success"
+      className={className}
     >
       <path
         d="M12 3L19 6V11.5C19 16.1 16 20 12 21.2C8 20 5 16.1 5 11.5V6L12 3Z"

@@ -10,7 +10,7 @@ import {
 } from "./api";
 import type { Asset, Ecosystem, NewAssetInput } from "./api";
 import { formatDate, truncateMiddle } from "./format";
-import { EcosystemBadge, ErrorBanner, LoadingState } from "./ui";
+import { EcosystemBadge, ErrorBanner, LoadingState, ShieldCheckIcon } from "./ui";
 
 const ECOSYSTEMS: Ecosystem[] = ["PyPI", "npm", "crates.io", "Go"];
 
@@ -264,8 +264,11 @@ export function WatchlistView({
 
           {!assetsQuery.isLoading && !assetsQuery.isError && assets !== undefined && (
             assets.length === 0 ? (
-              <div className="rounded-lg border border-border bg-surface px-6 py-12 text-center">
-                <h3 className="text-sm font-semibold text-ink">
+              <div className="flex flex-col items-center rounded-lg border border-border bg-surface px-6 py-12 text-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-success-bg">
+                  <ShieldCheckIcon className="h-7 w-7 text-success" />
+                </span>
+                <h3 className="mt-3 text-sm font-semibold text-ink">
                   Your watchlist is empty
                 </h3>
                 <p className="mt-1 text-sm text-muted">

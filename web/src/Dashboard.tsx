@@ -276,7 +276,7 @@ export function DashboardView({
       )}
 
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
           <div
             className="inline-flex rounded-lg bg-subtle p-1"
             role="group"
@@ -323,7 +323,7 @@ export function DashboardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-full sm:w-64">
+          <div className="relative w-full min-w-0 sm:w-56">
             <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center">
               <SearchIcon />
             </span>
@@ -386,7 +386,9 @@ export function DashboardView({
           </div>
         ) : matches.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-12 text-center">
-            <ShieldCheckIcon />
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-success-bg">
+              <ShieldCheckIcon className="h-7 w-7 text-success" />
+            </span>
             <h3 className="mt-3 text-sm font-semibold text-ink">
               {filter === "active" && lastReport?.assets_failed
                 ? "Sync finished with asset errors"
@@ -417,6 +419,9 @@ export function DashboardView({
           </div>
         ) : visibleMatches.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-10 text-center">
+            <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-subtle">
+              <SearchIcon className="h-5 w-5 text-muted" />
+            </span>
             <p className="text-sm font-medium text-ink">
               No matches match &ldquo;{searchQuery.trim()}&rdquo;
             </p>
