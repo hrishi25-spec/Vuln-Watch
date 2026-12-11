@@ -110,7 +110,20 @@ forwarding `/` to `dist/` and `/api` to `127.0.0.1:3000`) works.
 
 ## Screenshots
 
-_Placeholders — screenshots to be added._
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
+  <img alt="Vuln Watch dashboard: prioritized vulnerability matches with severity stats" src="docs/screenshots/dashboard-light.png">
+</picture>
+
+| Expanded advisory details | Watchlist |
+| --- | --- |
+| <img alt="Expanded advisory details showing CVSS vector, advisory dates, and fixed versions" src="docs/screenshots/dashboard-expanded-dark.png"> | <img alt="Watchlist of six watched packages with the add-asset form" src="docs/screenshots/watchlist-light.png"> |
+
+| Asset detail | Mobile view |
+| --- | --- |
+| <img alt="Asset detail page for lodash with its active exposures" src="docs/screenshots/asset-detail-light.png"> | <img alt="Vuln Watch dashboard on a mobile screen in dark theme" src="docs/screenshots/dashboard-mobile-dark.png"> |
+
+These screenshots use sample assets synced against the live OSV and CISA KEV feeds, so advisories, counts, and dates will change over time.
 
 ## How priority works
 
