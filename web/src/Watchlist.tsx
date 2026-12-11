@@ -9,7 +9,7 @@ import {
   updateAsset,
 } from "./api";
 import type { Asset, Ecosystem, NewAssetInput } from "./api";
-import { formatDate } from "./format";
+import { formatDate, truncateMiddle } from "./format";
 import { EcosystemBadge, ErrorBanner, LoadingState } from "./ui";
 
 const ECOSYSTEMS: Ecosystem[] = ["PyPI", "npm", "crates.io", "Go"];
@@ -147,7 +147,7 @@ export function WatchlistView({
 
       {deleteError !== null && <ErrorBanner message={deleteError} />}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start">
         <div className="space-y-4">
           {assetsQuery.isLoading && <LoadingState label="Loading watched assets…" />}
 
@@ -172,7 +172,7 @@ export function WatchlistView({
             ) : (
               <div className="overflow-hidden rounded-lg border border-border bg-surface">
                 {/* Desktop table */}
-                <div className="hidden overflow-x-auto md:block">
+                <div className="hidden overflow-x-auto lg:block">
                   <table className="w-full border-collapse text-left text-sm">
                     <thead>
                       <tr className="border-b border-border bg-subtle text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -211,12 +211,13 @@ export function WatchlistView({
                                   : "hover:bg-subtle"
                             }`}
                           >
-                            <td className="py-3.5 pl-4 pr-4 font-semibold text-ink">
+                            <td className="max-w-[240px] min-w-0 py-3.5 pl-4 pr-4 font-semibold text-ink">
                               <button
                                 type="button"
                                 disabled={formBusy}
+                                title={asset.name}
                                 onClick={() => onViewAsset(asset)}
-                                className="text-left text-ink transition-colors hover:text-accent hover:underline disabled:opacity-50"
+                                className="block max-w-full truncate text-left text-ink transition-colors hover:text-accent hover:underline disabled:opacity-50"
                               >
                                 {asset.name}
                               </button>
@@ -225,13 +226,16 @@ export function WatchlistView({
                               <EcosystemBadge ecosystem={asset.ecosystem} />
                             </td>
                             <td className="whitespace-nowrap py-3.5 pr-4">
-                              <span className="rounded border border-border bg-subtle px-2 py-0.5 font-mono text-xs text-ink">
-                                {asset.version}
+                              <span
+                                className="rounded border border-border bg-subtle px-2 py-0.5 font-mono text-xs text-ink"
+                                title={asset.version}
+                              >
+                                {truncateMiddle(asset.version)}
                               </span>
                             </td>
                             <td className="max-w-xs py-3.5 pr-4 text-xs text-muted">
                               {asset.notes ? (
-                                <span className="line-clamp-2">{asset.notes}</span>
+                                <span className="line-clamp-2 [overflow-wrap:anywhere]">{asset.notes}</span>
                               ) : (
                                 <span className="text-muted">—</span>
                               )}
@@ -303,7 +307,7 @@ export function WatchlistView({
                 </div>
 
                 {/* Mobile cards */}
-                <div className="divide-y divide-border md:hidden">
+                <div className="divide-y divide-border lg:hidden">
                   {assets.map((asset) => {
                     const isConfirming = confirmDeleteId === asset.id;
                     return (
@@ -312,27 +316,30 @@ export function WatchlistView({
                         className={`space-y-3 p-4 ${isConfirming ? "bg-danger-bg" : ""}`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
                             <button
                               type="button"
                               disabled={formBusy}
                               onClick={() => onViewAsset(asset)}
-                              className="text-base font-semibold text-ink hover:text-accent hover:underline"
+                              className="min-w-0 break-all text-left text-base font-semibold text-ink hover:text-accent hover:underline"
                             >
                               {asset.name}
                             </button>
                             <EcosystemBadge ecosystem={asset.ecosystem} />
-                            <span className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink">
-                              {asset.version}
+                            <span
+                              className="rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink"
+                              title={asset.version}
+                            >
+                              {truncateMiddle(asset.version)}
                             </span>
                           </div>
-                          <span className="text-xs tabular-nums text-muted">
+                          <span className="shrink-0 text-xs tabular-nums text-muted">
                             {formatDate(asset.created_at)}
                           </span>
                         </div>
 
                         {asset.notes && (
-                          <p className="text-xs leading-relaxed text-muted">
+                          <p className="text-xs leading-relaxed text-muted [overflow-wrap:anywhere]">
                             {asset.notes}
                           </p>
                         )}
@@ -404,7 +411,7 @@ export function WatchlistView({
 
         <form
           onSubmit={handleSubmit}
-          className={`space-y-4 rounded-lg border bg-surface p-5 lg:sticky lg:top-[72px] ${
+          className={`space-y-4 rounded-lg border bg-surface p-5 xl:sticky xl:top-[72px] ${
             editingId !== null ? "border-accent-solid" : "border-border"
           }`}
         >

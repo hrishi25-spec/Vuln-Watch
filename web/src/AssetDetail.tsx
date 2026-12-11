@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { errorMessage, listAssetMatches, listAssets } from "./api";
-import { formatDate } from "./format";
+import { formatDate, truncateMiddle } from "./format";
 import { MatchTable } from "./MatchTable";
 import {
   ArrowLeftIcon,
@@ -67,14 +67,17 @@ export function AssetDetailView({
         <>
           <div className="rounded-lg border border-border bg-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-xl font-semibold tracking-tight text-ink">
+                  <h2 className="min-w-0 break-all text-xl font-semibold tracking-tight text-ink">
                     {asset.name}
                   </h2>
                   <EcosystemBadge ecosystem={asset.ecosystem} />
-                  <span className="rounded border border-border bg-subtle px-2 py-0.5 font-mono text-xs font-medium text-ink">
-                    {asset.version}
+                  <span
+                    className="rounded border border-border bg-subtle px-2 py-0.5 font-mono text-xs font-medium text-ink"
+                    title={asset.version}
+                  >
+                    {truncateMiddle(asset.version)}
                   </span>
                 </div>
               </div>

@@ -298,11 +298,11 @@ export function DashboardView() {
             })}
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-medium text-muted">
+          <label className="flex min-w-0 items-center gap-2 text-xs font-medium text-muted">
             <span>Asset</span>
             <select
               aria-label="Filter by asset"
-              className="h-8 rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-ink transition-colors hover:border-border-strong"
+              className="h-8 w-48 max-w-full min-w-0 truncate rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-ink transition-colors hover:border-border-strong"
               value={
                 effectiveAssetId === undefined ? "" : String(effectiveAssetId)
               }

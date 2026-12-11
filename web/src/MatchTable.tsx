@@ -131,6 +131,30 @@ function VulnerabilityId({
   );
 }
 
+/** First 2 aliases inline, then a "+N" chip; the full list is in the
+ *  expanded advisory details (AdvisoryMetadata). */
+function AliasChips({ aliases }: { aliases: string[] }) {
+  const shown = aliases.slice(0, 2);
+  const rest = aliases.slice(2);
+  return (
+    <>
+      {shown.map((alias, i) => (
+        <VulnerabilityId key={`${alias}-${i}`} id={alias} variant="alias" />
+      ))}
+      {rest.length > 0 && (
+        <span
+          tabIndex={0}
+          title={rest.join(", ")}
+          aria-label={`+${rest.length} more aliases: ${rest.join(", ")}`}
+          className="inline-flex items-center rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted"
+        >
+          +{rest.length}
+        </span>
+      )}
+    </>
+  );
+}
+
 function FixedVersions({ versions }: { versions: string[] }) {
   if (versions.length === 0) {
     return <span className="text-xs text-muted">No fix listed</span>;
@@ -209,6 +233,22 @@ function AdvisoryMetadata({ match }: { match: MatchDetail }) {
           </div>
         </div>
       </div>
+      {vulnerability.aliases.length > 0 && (
+        <div className="sm:col-span-2 lg:col-span-4">
+          <div className="font-medium uppercase tracking-wider text-muted">
+            Aliases
+          </div>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {vulnerability.aliases.map((alias, i) => (
+              <VulnerabilityId
+                key={`${alias}-${i}`}
+                id={alias}
+                variant="alias"
+              />
+            ))}
+          </div>
+        </div>
+      )}
       {vulnerability.fixed_versions.length > 0 && (
         <div className="sm:col-span-2 lg:col-span-4">
           <div className="font-medium uppercase tracking-wider text-muted">
@@ -301,7 +341,7 @@ export function MatchTable({
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-surface">
       {/* Desktop table (md+) */}
-      <div className="hidden overflow-x-auto md:block">
+      <div className="hidden overflow-x-auto lg:block">
         <table className="w-full border-collapse text-left text-sm">
           <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-subtle">
             <tr className="border-b border-border bg-subtle text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -322,7 +362,7 @@ export function MatchTable({
                   Asset
                 </th>
               )}
-              <th scope="col" className="hidden whitespace-nowrap py-3 pr-4 lg:table-cell">
+              <th scope="col" className="hidden whitespace-nowrap py-3 pr-4 xl:table-cell">
                 First seen
               </th>
               <th
@@ -341,7 +381,7 @@ export function MatchTable({
               return (
                 <Fragment key={match.id}>
                   <tr className="group align-top transition-colors hover:bg-subtle">
-                    <td className="min-w-[240px] py-3.5 pl-4 pr-4">
+                    <td className="max-w-[420px] min-w-[220px] py-3.5 pl-4 pr-4">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
@@ -354,13 +394,7 @@ export function MatchTable({
                         </button>
                         <VulnerabilityId id={match.vulnerability.id} />
                         {match.vulnerability.in_kev && <KevPill />}
-                        {match.vulnerability.aliases.map((alias, i) => (
-                          <VulnerabilityId
-                            key={`${alias}-${i}`}
-                            id={alias}
-                            variant="alias"
-                          />
-                        ))}
+                        <AliasChips aliases={match.vulnerability.aliases} />
                       </div>
                       <p className="mt-1.5 line-clamp-2 pl-5 text-[13px] leading-relaxed text-muted">
                         <SummaryText text={match.vulnerability.summary} />
@@ -385,20 +419,28 @@ export function MatchTable({
                     </td>
 
                     {showAsset && (
-                      <td className="whitespace-nowrap py-3.5 pr-4">
-                        <div className="text-[13px] font-medium text-ink">
-                          {match.asset.name}{" "}
-                          <span className="font-mono text-xs font-normal text-muted">
-                            {match.asset.version}
-                          </span>
-                        </div>
-                        <div className="mt-1.5">
-                          <EcosystemBadge ecosystem={match.asset.ecosystem} />
+                      <td className="py-3.5 pr-4">
+                        <div className="max-w-[200px] min-w-0">
+                          <div
+                            className="truncate text-[13px] font-medium text-ink"
+                            title={match.asset.name}
+                          >
+                            {match.asset.name}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <EcosystemBadge ecosystem={match.asset.ecosystem} />
+                            <span
+                              className="font-mono text-xs text-muted"
+                              title={match.asset.version}
+                            >
+                              {truncateMiddle(match.asset.version)}
+                            </span>
+                          </div>
                         </div>
                       </td>
                     )}
 
-                    <td className="hidden whitespace-nowrap py-3.5 pr-4 text-xs tabular-nums text-muted lg:table-cell">
+                    <td className="hidden whitespace-nowrap py-3.5 pr-4 text-xs tabular-nums text-muted xl:table-cell">
                       {formatDate(match.first_seen)}
                     </td>
 
@@ -442,8 +484,8 @@ export function MatchTable({
         </table>
       </div>
 
-      {/* Mobile card list (< md): zero horizontal scroll, all fields accessible */}
-      <div className="divide-y divide-border md:hidden">
+      {/* Card list (< lg): zero horizontal scroll, all fields accessible */}
+      <div className="divide-y divide-border lg:hidden">
         {matches.map((match) => {
           const rowPending = pendingIds.has(match.id);
           const rowError = errorsById[match.id];
@@ -463,13 +505,7 @@ export function MatchTable({
 
               {match.vulnerability.aliases.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {match.vulnerability.aliases.map((alias, i) => (
-                    <VulnerabilityId
-                      key={`${alias}-${i}`}
-                      id={alias}
-                      variant="alias"
-                    />
-                  ))}
+                  <AliasChips aliases={match.vulnerability.aliases} />
                 </div>
               )}
 
@@ -479,13 +515,16 @@ export function MatchTable({
 
               <div className="grid grid-cols-2 gap-3 rounded-lg bg-subtle p-3 text-xs">
                 {showAsset && (
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-medium text-muted">Asset</div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-ink">
-                      <span>{match.asset.name}</span>
+                      <span className="min-w-0 break-all">{match.asset.name}</span>
                       <EcosystemBadge ecosystem={match.asset.ecosystem} />
-                      <span className="font-mono text-muted">
-                        {match.asset.version}
+                      <span
+                        className="font-mono text-muted"
+                        title={match.asset.version}
+                      >
+                        {truncateMiddle(match.asset.version)}
                       </span>
                     </div>
                   </div>
