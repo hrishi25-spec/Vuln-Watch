@@ -7,7 +7,10 @@
 /* Self-hosted variable fonts, latin + latin-ext subsets only (declared
    by hand instead of @importing the fontsource index.css: Vite inlines
    the tiny cyrillic subset as a data: URI, which font-src 'self'
-   blocks). Other scripts fall back to the system fonts in the stacks. */
+   blocks). Other scripts fall back to the system fonts in the stacks.
+   The paths below assume the pinned @fontsource-variable/* package
+   layout (files/<family>-<subset>-wght-normal.woff2) — recheck them
+   whenever those packages are bumped. */
 @font-face {
   font-family: "Inter Variable";
   font-style: normal;

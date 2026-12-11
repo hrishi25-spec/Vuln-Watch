@@ -322,7 +322,7 @@ export function MatchTable({
                   Asset
                 </th>
               )}
-              <th scope="col" className="hidden py-3 pr-4 lg:table-cell">
+              <th scope="col" className="hidden whitespace-nowrap py-3 pr-4 lg:table-cell">
                 First seen
               </th>
               <th
