@@ -91,8 +91,8 @@ function VulnerabilityId({
 
   const className =
     variant === "primary"
-      ? "inline-flex items-center gap-1 font-mono text-sm font-semibold text-blue-700 transition-colors hover:text-blue-900 hover:underline"
-      : "inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-50";
+      ? "inline-flex items-center gap-1 font-mono text-sm font-semibold text-accent transition-colors hover:underline"
+      : "inline-flex items-center gap-1 rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-accent transition-colors hover:border-border-strong hover:bg-accent-bg";
 
   if (CVE_PATTERN.test(id)) {
     return (
@@ -122,8 +122,8 @@ function VulnerabilityId({
     <span
       className={
         variant === "primary"
-          ? "font-mono text-sm font-semibold text-slate-900"
-          : "rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700"
+          ? "font-mono text-sm font-semibold text-ink"
+          : "rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-muted"
       }
     >
       {id}
@@ -133,7 +133,7 @@ function VulnerabilityId({
 
 function FixedVersions({ versions }: { versions: string[] }) {
   if (versions.length === 0) {
-    return <span className="text-xs text-slate-400">No fix listed</span>;
+    return <span className="text-xs text-muted">No fix listed</span>;
   }
   return (
     <div className="flex flex-wrap gap-1">
@@ -143,7 +143,7 @@ function FixedVersions({ versions }: { versions: string[] }) {
           tabIndex={0}
           title={version}
           aria-label={`Fixed version: ${version}`}
-          className="inline-block whitespace-nowrap rounded border border-emerald-200 bg-emerald-50/80 px-1.5 py-0.5 font-mono text-xs font-medium text-emerald-900"
+          className="inline-block whitespace-nowrap rounded border border-success-border bg-success-bg px-1.5 py-0.5 font-mono text-xs font-medium text-success"
         >
           {truncateMiddle(version)}
         </span>
@@ -156,7 +156,7 @@ function KevPill() {
   return (
     <span
       tabIndex={0}
-      className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-red-300 bg-red-100 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-red-900"
+      className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-danger-border bg-danger-bg px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-danger"
       title="This vulnerability is in CISA's Known Exploited Vulnerabilities catalog"
       aria-label="KEV: this vulnerability is in CISA's Known Exploited Vulnerabilities catalog (actively exploited)"
     >
@@ -170,40 +170,40 @@ function AdvisoryMetadata({ match }: { match: MatchDetail }) {
   return (
     <div className="grid gap-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
       <div className="sm:col-span-2">
-        <div className="font-medium uppercase tracking-wider text-slate-500">
+        <div className="font-medium uppercase tracking-wider text-muted">
           CVSS Vector
         </div>
         <div className="mt-1.5">
           {vulnerability.cvss_vector ? (
-            <span className="inline-block break-all rounded-md border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs text-slate-800">
+            <span className="inline-block break-all rounded-md border border-border bg-surface px-2.5 py-1 font-mono text-xs text-ink">
               {vulnerability.cvss_vector}
             </span>
           ) : (
-            <span className="text-slate-500">Not provided by feed</span>
+            <span className="text-muted">Not provided by feed</span>
           )}
         </div>
       </div>
       <div>
-        <div className="font-medium uppercase tracking-wider text-slate-500">
+        <div className="font-medium uppercase tracking-wider text-muted">
           Advisory Dates
         </div>
-        <div className="mt-1 space-y-0.5 tabular-nums text-slate-700">
+        <div className="mt-1 space-y-0.5 tabular-nums text-muted">
           <div>Published: {formatDate(vulnerability.published)}</div>
           <div>Modified: {formatDate(vulnerability.modified)}</div>
         </div>
       </div>
       <div>
-        <div className="font-medium uppercase tracking-wider text-slate-500">
+        <div className="font-medium uppercase tracking-wider text-muted">
           Feed &amp; KEV
         </div>
-        <div className="mt-1 space-y-0.5 text-slate-700">
+        <div className="mt-1 space-y-0.5 text-muted">
           <div>
             Source:{" "}
             <span className="font-mono uppercase">{vulnerability.source}</span>
           </div>
           <div>
             CISA KEV:{" "}
-            <span className={vulnerability.in_kev ? "font-semibold text-red-800" : ""}>
+            <span className={vulnerability.in_kev ? "font-semibold text-danger" : ""}>
               {vulnerability.in_kev ? "Yes (actively exploited)" : "No"}
             </span>
           </div>
@@ -211,14 +211,14 @@ function AdvisoryMetadata({ match }: { match: MatchDetail }) {
       </div>
       {vulnerability.fixed_versions.length > 0 && (
         <div className="sm:col-span-2 lg:col-span-4">
-          <div className="font-medium uppercase tracking-wider text-slate-500">
+          <div className="font-medium uppercase tracking-wider text-muted">
             All Fixed Versions
           </div>
           <div className="mt-1 flex flex-wrap gap-1.5">
             {vulnerability.fixed_versions.map((ver, i) => (
               <span
                 key={`${ver}-${i}`}
-                className="rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-xs text-slate-800"
+                className="rounded border border-border bg-surface px-2 py-0.5 font-mono text-xs text-ink"
               >
                 {ver}
               </span>
@@ -233,26 +233,10 @@ function AdvisoryMetadata({ match }: { match: MatchDetail }) {
 const ROW_ACTIONS: ReadonlyArray<{
   label: string;
   status: PatchableStatus;
-  className: string;
 }> = [
-  {
-    label: "Acknowledge",
-    status: "acknowledged",
-    className:
-      "border-slate-300 bg-white text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800",
-  },
-  {
-    label: "Ignore",
-    status: "ignored",
-    className:
-      "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900",
-  },
-  {
-    label: "Reopen",
-    status: "new",
-    className:
-      "border-slate-300 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800",
-  },
+  { label: "Acknowledge", status: "acknowledged" },
+  { label: "Ignore", status: "ignored" },
+  { label: "Reopen", status: "new" },
 ];
 
 function RowActionButtons({
@@ -266,21 +250,21 @@ function RowActionButtons({
 }) {
   if (match.status === "fixed") {
     return (
-      <span className="whitespace-nowrap text-xs font-medium text-slate-400">
+      <span className="whitespace-nowrap text-xs font-medium text-muted">
         Resolved by sync
       </span>
     );
   }
   const availableActions = ROW_ACTIONS.filter((a) => a.status !== match.status);
   return (
-    <div className="flex flex-nowrap items-center gap-1.5">
+    <div className="inline-flex flex-nowrap items-center divide-x divide-border overflow-hidden rounded-md border border-border bg-surface">
       {availableActions.map((action) => (
         <button
           key={action.status}
           type="button"
           aria-label={`${action.label} ${match.vulnerability.id}`}
           disabled={rowPending}
-          className={`whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium shadow-2xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${action.className}`}
+          className="whitespace-nowrap px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-subtle hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
           onClick={() => onPatch(match.id, action.status)}
         >
           {action.label}
@@ -315,12 +299,12 @@ export function MatchTable({
   const columnCount = showAsset ? 7 : 6;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+    <div className="overflow-hidden rounded-lg border border-border bg-surface">
       {/* Desktop table (md+) */}
       <div className="hidden overflow-x-auto md:block">
         <table className="w-full border-collapse text-left text-sm">
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-subtle">
+            <tr className="border-b border-border bg-subtle text-[11px] font-semibold uppercase tracking-wider text-muted">
               <th scope="col" className="py-3 pl-4 pr-4">
                 Advisory
               </th>
@@ -343,28 +327,28 @@ export function MatchTable({
               </th>
               <th
                 scope="col"
-                className="sticky right-0 bg-slate-50/95 py-3 pl-3 pr-4 text-right"
+                className="sticky right-0 bg-subtle/95 py-3 pl-3 pr-4 text-right"
               >
                 Actions
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200/80">
+          <tbody className="divide-y divide-border">
             {matches.map((match) => {
               const rowPending = pendingIds.has(match.id);
               const rowError = errorsById[match.id];
               const isExpanded = expandedIds.has(match.id);
               return (
                 <Fragment key={match.id}>
-                  <tr className="group align-top transition-colors hover:bg-slate-50/70">
-                    <td className="min-w-[280px] py-3.5 pl-4 pr-4">
+                  <tr className="group align-top transition-colors hover:bg-subtle">
+                    <td className="min-w-[240px] py-3.5 pl-4 pr-4">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           aria-expanded={isExpanded}
                           aria-label={`Inspect advisory details for ${match.vulnerability.id}`}
                           onClick={() => toggleExpanded(match.id)}
-                          className="-ml-1 inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
+                          className="-ml-1 inline-flex h-6 w-6 items-center justify-center rounded text-muted transition-colors hover:bg-border hover:text-ink"
                         >
                           <ChevronIcon expanded={isExpanded} />
                         </button>
@@ -378,7 +362,7 @@ export function MatchTable({
                           />
                         ))}
                       </div>
-                      <p className="mt-1.5 pl-5 text-[13px] leading-relaxed text-slate-600">
+                      <p className="mt-1.5 line-clamp-2 pl-5 text-[13px] leading-relaxed text-muted">
                         <SummaryText text={match.vulnerability.summary} />
                       </p>
                     </td>
@@ -386,7 +370,7 @@ export function MatchTable({
                     <td className="whitespace-nowrap py-3.5 pr-4">
                       <PriorityBadge priority={match.priority} />
                       {match.vulnerability.severity && (
-                        <div className="mt-1.5 font-mono text-[11px] uppercase tracking-wide text-slate-500">
+                        <div className="mt-1.5 font-mono text-[11px] text-muted">
                           Feed: {match.vulnerability.severity}
                         </div>
                       )}
@@ -402,23 +386,23 @@ export function MatchTable({
 
                     {showAsset && (
                       <td className="whitespace-nowrap py-3.5 pr-4">
-                        <div className="font-medium text-slate-900">
-                          {match.asset.name}
-                        </div>
-                        <div className="mt-1 flex items-center gap-1.5">
-                          <EcosystemBadge ecosystem={match.asset.ecosystem} />
-                          <span className="font-mono text-xs text-slate-600">
+                        <div className="text-[13px] font-medium text-ink">
+                          {match.asset.name}{" "}
+                          <span className="font-mono text-xs font-normal text-muted">
                             {match.asset.version}
                           </span>
+                        </div>
+                        <div className="mt-1.5">
+                          <EcosystemBadge ecosystem={match.asset.ecosystem} />
                         </div>
                       </td>
                     )}
 
-                    <td className="hidden whitespace-nowrap py-3.5 pr-4 font-mono text-xs tabular-nums text-slate-500 lg:table-cell">
+                    <td className="hidden whitespace-nowrap py-3.5 pr-4 text-xs tabular-nums text-muted lg:table-cell">
                       {formatDate(match.first_seen)}
                     </td>
 
-                    <td className="sticky right-0 bg-white py-3.5 pl-3 pr-4 text-right transition-colors group-hover:bg-slate-50/90">
+                    <td className="sticky right-0 bg-surface py-3.5 pl-3 pr-4 text-right transition-colors group-hover:bg-subtle">
                       <div className="inline-flex justify-end">
                         <RowActionButtons
                           match={match}
@@ -430,10 +414,10 @@ export function MatchTable({
                   </tr>
 
                   {isExpanded && (
-                    <tr className="bg-slate-50/80">
+                    <tr className="bg-subtle">
                       <td
                         colSpan={columnCount}
-                        className="border-t border-slate-200/70 px-6 py-4"
+                        className="border-t border-border/70 px-6 py-4"
                       >
                         <AdvisoryMetadata match={match} />
                       </td>
@@ -445,7 +429,7 @@ export function MatchTable({
                       <td
                         colSpan={columnCount}
                         role="alert"
-                        className="border-t border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-800"
+                        className="border-t border-danger-border bg-danger-bg px-4 py-2 text-xs font-medium text-danger"
                       >
                         {rowError}
                       </td>
@@ -459,7 +443,7 @@ export function MatchTable({
       </div>
 
       {/* Mobile card list (< md): zero horizontal scroll, all fields accessible */}
-      <div className="divide-y divide-slate-200 md:hidden">
+      <div className="divide-y divide-border md:hidden">
         {matches.map((match) => {
           const rowPending = pendingIds.has(match.id);
           const rowError = errorsById[match.id];
@@ -489,38 +473,38 @@ export function MatchTable({
                 </div>
               )}
 
-              <p className="text-sm leading-relaxed text-slate-700">
+              <p className="text-sm leading-relaxed text-muted">
                 <SummaryText text={match.vulnerability.summary} />
               </p>
 
-              <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-xs">
+              <div className="grid grid-cols-2 gap-3 rounded-lg bg-subtle p-3 text-xs">
                 {showAsset && (
                   <div>
-                    <div className="font-medium text-slate-500">Asset</div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-slate-900">
+                    <div className="font-medium text-muted">Asset</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 font-medium text-ink">
                       <span>{match.asset.name}</span>
                       <EcosystemBadge ecosystem={match.asset.ecosystem} />
-                      <span className="font-mono text-slate-600">
+                      <span className="font-mono text-muted">
                         {match.asset.version}
                       </span>
                     </div>
                   </div>
                 )}
                 <div>
-                  <div className="font-medium text-slate-500">Fixed in</div>
+                  <div className="font-medium text-muted">Fixed in</div>
                   <div className="mt-1">
                     <FixedVersions versions={match.vulnerability.fixed_versions} />
                   </div>
                 </div>
                 <div>
-                  <div className="font-medium text-slate-500">Feed severity</div>
-                  <div className="mt-0.5 font-mono uppercase text-slate-800">
+                  <div className="font-medium text-muted">Feed severity</div>
+                  <div className="mt-0.5 font-mono uppercase text-ink">
                     {match.vulnerability.severity ?? "—"}
                   </div>
                 </div>
                 <div>
-                  <div className="font-medium text-slate-500">First seen</div>
-                  <div className="mt-0.5 font-mono tabular-nums text-slate-700">
+                  <div className="font-medium text-muted">First seen</div>
+                  <div className="mt-0.5 tabular-nums text-ink">
                     {formatDate(match.first_seen)}
                   </div>
                 </div>
@@ -531,7 +515,7 @@ export function MatchTable({
                   type="button"
                   aria-expanded={isExpanded}
                   onClick={() => toggleExpanded(match.id)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted hover:text-ink"
                 >
                   <ChevronIcon expanded={isExpanded} />
                   <span>{isExpanded ? "Hide details" : "Advisory details"}</span>
@@ -544,7 +528,7 @@ export function MatchTable({
               </div>
 
               {isExpanded && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div className="rounded-lg border border-border bg-subtle p-3">
                   <AdvisoryMetadata match={match} />
                 </div>
               )}
@@ -552,7 +536,7 @@ export function MatchTable({
               {rowError !== undefined && (
                 <p
                   role="alert"
-                  className="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-800"
+                  className="rounded-md border border-danger-border bg-danger-bg px-3 py-1.5 text-xs font-medium text-danger"
                 >
                   {rowError}
                 </p>

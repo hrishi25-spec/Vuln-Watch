@@ -46,45 +46,50 @@ function SyncReportSummary({
   report: SyncReport;
   onDismiss: () => void;
 }) {
+  const hasFailure = report.assets_failed > 0 || report.errors.length > 0;
+  const hasWarning = report.kev_warning !== null;
+  const dotClass = hasFailure
+    ? "bg-danger-solid"
+    : hasWarning
+      ? "bg-warning"
+      : "bg-success";
   return (
-    <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+    <div className="space-y-3 rounded-lg border border-border bg-surface px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-4 text-sm">
-          <span className="font-semibold text-slate-900">Sync completed</span>
-          <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
-            <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-sky-900">
-              +{report.new_matches} new
-            </span>
-            <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-900">
-              {report.newly_fixed} fixed
-            </span>
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-700">
-              {report.assets_ok} synced
-            </span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`}
+          />
+          <span className="font-semibold text-ink">Sync completed</span>
+          <span className="font-mono text-xs tabular-nums text-muted">
+            +{report.new_matches} new · {report.newly_fixed} fixed ·{" "}
+            {report.assets_ok} synced
             {report.assets_failed > 0 && (
-              <span className="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-red-800">
-                {report.assets_failed} failed
+              <span className="font-medium text-danger">
+                {" "}
+                · {report.assets_failed} failed
               </span>
             )}
-          </div>
+          </span>
         </div>
         <button
           type="button"
           onClick={onDismiss}
-          className="rounded-md px-2 py-1 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+          className="rounded-md px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-subtle hover:text-ink"
         >
           Dismiss
         </button>
       </div>
 
       {report.kev_warning !== null && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <p className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-sm text-warning">
           {report.kev_warning}
         </p>
       )}
 
       {report.errors.length > 0 && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-900">
+        <div className="rounded-md border border-danger-border bg-danger-bg px-3 py-2.5 text-sm text-danger">
           <p className="font-medium">Sync finished with errors:</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
             {report.errors.map((error, index) => (
@@ -98,62 +103,54 @@ function SyncReportSummary({
 }
 
 function TelemetryStrip({ matches }: { matches: MatchDetail[] }) {
-  const criticalCount = matches.filter((m) => m.priority === "Critical").length;
-  const highCount = matches.filter((m) => m.priority === "High").length;
-  const updateCount = matches.filter((m) => m.priority === "UpdateNow").length;
-  const untriagedCount = matches.filter((m) => m.status === "new").length;
-
   const cards = [
     {
-      label: "Critical / KEV",
-      value: criticalCount,
-      hint: "Actively exploited",
-      dot: "bg-red-600",
-      valueColor: criticalCount > 0 ? "text-red-700" : "text-slate-900",
+      label: "Critical",
+      value: matches.filter((m) => m.priority === "Critical").length,
+      bar: "border-critical-bg",
+      valueColor: "text-danger",
     },
     {
-      label: "High Priority",
-      value: highCount,
-      hint: "High or critical severity",
-      dot: "bg-orange-500",
-      valueColor: highCount > 0 ? "text-orange-800" : "text-slate-900",
+      label: "High",
+      value: matches.filter((m) => m.priority === "High").length,
+      bar: "border-high-text",
+      valueColor: "text-high-text",
     },
     {
       label: "Update Now",
-      value: updateCount,
-      hint: "Fix version published",
-      dot: "bg-amber-500",
-      valueColor: "text-slate-900",
+      value: matches.filter((m) => m.priority === "UpdateNow").length,
+      bar: "border-update-text",
+      valueColor: "text-ink",
     },
     {
-      label: "Untriaged",
-      value: untriagedCount,
-      hint: "Status: New",
-      dot: "bg-sky-500",
-      valueColor: "text-slate-900",
+      label: "Low",
+      value: matches.filter((m) => m.priority === "Low").length,
+      bar: "border-low-text",
+      valueColor: "text-ink",
+    },
+    {
+      label: "In CISA KEV",
+      value: matches.filter((m) => m.vulnerability.in_kev).length,
+      bar: "border-danger-solid",
+      valueColor: "text-danger",
     },
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {cards.map((card) => (
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3 xl:grid-cols-5">
+      {cards.map((card, index) => (
         <div
           key={card.label}
-          className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 shadow-xs"
+          className={`border-l-2 bg-surface px-4 py-3 ${card.value > 0 ? card.bar : "border-l-border"} ${index === cards.length - 1 ? "col-span-2 xl:col-span-1" : ""}`}
         >
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <span
-              aria-hidden="true"
-              className={`h-2 w-2 rounded-full ${card.dot}`}
-            />
-            <span>{card.label}</span>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+            {card.label}
           </div>
           <div
-            className={`mt-1.5 font-mono text-2xl font-semibold tabular-nums tracking-tight ${card.valueColor}`}
+            className={`mt-1 text-2xl font-semibold leading-none tabular-nums tracking-tight ${card.value > 0 ? card.valueColor : "text-ink"}`}
           >
             {card.value}
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500">{card.hint}</div>
         </div>
       ))}
     </div>
@@ -246,30 +243,20 @@ export function DashboardView() {
     <section className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight text-slate-900">
+          <h2 className="text-xl font-semibold tracking-tight text-ink">
             Dashboard
           </h2>
-          <p className="mt-0.5 text-sm text-slate-500">
+          <p className="mt-0.5 text-sm text-muted">
             Prioritized exposures across your watched dependencies, ranked worst
             first.
           </p>
         </div>
-
-        <button
-          type="button"
-          disabled={syncMutation.isPending}
-          onClick={handleSync}
-          className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <SyncIcon spinning={syncMutation.isPending} />
-          <span>{syncMutation.isPending ? "Syncing…" : "Sync now"}</span>
-        </button>
       </div>
 
       {syncInfo !== null && (
         <p
           role="status"
-          className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-medium text-sky-900"
+          className="rounded-lg border border-border bg-accent-bg px-4 py-2.5 text-sm font-medium text-accent"
         >
           {syncInfo}
         </p>
@@ -284,10 +271,10 @@ export function DashboardView() {
 
       {matches !== undefined && <TelemetryStrip matches={matches} />}
 
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-3">
           <div
-            className="inline-flex rounded-lg bg-slate-100 p-1"
+            className="inline-flex rounded-lg bg-subtle p-1"
             role="group"
             aria-label="Status filter"
           >
@@ -301,8 +288,8 @@ export function DashboardView() {
                   onClick={() => setFilter(option.value)}
                   className={
                     active
-                      ? "rounded-md bg-white px-3 py-1 text-xs font-semibold text-slate-900 shadow-2xs"
-                      : "rounded-md px-3 py-1 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900"
+                      ? "inline-flex h-7 items-center rounded-md bg-surface px-3 text-xs font-semibold text-ink shadow-sm ring-1 ring-border"
+                      : "inline-flex h-7 items-center rounded-md px-3 text-xs font-medium text-muted transition-colors hover:text-ink"
                   }
                 >
                   {option.label}
@@ -311,11 +298,11 @@ export function DashboardView() {
             })}
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+          <label className="flex items-center gap-2 text-xs font-medium text-muted">
             <span>Asset</span>
             <select
               aria-label="Filter by asset"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-2xs transition-colors hover:border-slate-400"
+              className="h-8 rounded-md border border-border bg-surface px-2.5 text-[13px] font-medium text-ink transition-colors hover:border-border-strong"
               value={
                 effectiveAssetId === undefined ? "" : String(effectiveAssetId)
               }
@@ -332,7 +319,7 @@ export function DashboardView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 sm:w-64 sm:flex-none">
+          <div className="relative w-full sm:w-64">
             <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center">
               <SearchIcon />
             </span>
@@ -342,17 +329,27 @@ export function DashboardView() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter CVE, GHSA, package…"
-              className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 shadow-2xs transition-colors hover:border-slate-400"
+              className="h-8 w-full rounded-md border border-border bg-surface pl-8 pr-3 text-[13px] text-ink placeholder:text-muted transition-colors hover:border-border-strong"
             />
           </div>
 
           {matches !== undefined && visibleMatches !== undefined && (
-            <span className="whitespace-nowrap font-mono text-xs tabular-nums text-slate-500">
+            <span className="whitespace-nowrap text-xs tabular-nums text-muted">
               {searchQuery.trim()
                 ? `${visibleMatches.length} of ${matches.length}`
                 : `${matches.length} ${matches.length === 1 ? "match" : "matches"}`}
             </span>
           )}
+
+          <button
+            type="button"
+            disabled={syncMutation.isPending}
+            onClick={handleSync}
+            className="inline-flex h-8 items-center gap-2 rounded-md bg-accent-solid px-3.5 text-sm font-medium text-white transition-colors hover:bg-accent-solid-hover disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <SyncIcon spinning={syncMutation.isPending} />
+            <span>{syncMutation.isPending ? "Syncing…" : "Sync now"}</span>
+          </button>
         </div>
       </div>
 
@@ -377,16 +374,16 @@ export function DashboardView() {
         matches !== undefined &&
         visibleMatches !== undefined &&
         (matches.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-6 py-12 text-center shadow-xs">
+          <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-12 text-center">
             <ShieldCheckIcon />
-            <h3 className="mt-3 text-sm font-semibold text-slate-900">
+            <h3 className="mt-3 text-sm font-semibold text-ink">
               {filter === "active" && lastReport?.assets_failed
                 ? "Sync finished with asset errors"
                 : filter === "active"
                   ? "No active exposures"
                   : `No ${filter} matches`}
             </h3>
-            <p className="mt-1 max-w-md text-sm text-slate-600">
+            <p className="mt-1 max-w-md text-sm text-muted">
               {filter === "active" ? (
                 lastReport === null ? (
                   <>
@@ -408,14 +405,14 @@ export function DashboardView() {
             </p>
           </div>
         ) : visibleMatches.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-6 py-10 text-center shadow-xs">
-            <p className="text-sm font-medium text-slate-800">
+          <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-10 text-center">
+            <p className="text-sm font-medium text-ink">
               No matches match &ldquo;{searchQuery.trim()}&rdquo;
             </p>
             <button
               type="button"
               onClick={() => setSearchQuery("")}
-              className="mt-3 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="mt-3 rounded-md border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-muted hover:bg-subtle"
             >
               Clear filter
             </button>

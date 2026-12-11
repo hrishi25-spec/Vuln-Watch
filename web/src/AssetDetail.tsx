@@ -3,6 +3,7 @@ import { errorMessage, listAssetMatches, listAssets } from "./api";
 import { formatDate } from "./format";
 import { MatchTable } from "./MatchTable";
 import {
+  ArrowLeftIcon,
   EcosystemBadge,
   ErrorBanner,
   LoadingState,
@@ -42,9 +43,9 @@ export function AssetDetailView({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 hover:text-slate-900"
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-subtle hover:text-ink"
         >
-          <span aria-hidden="true">←</span>
+          <ArrowLeftIcon />
           <span>Back to watchlist</span>
         </button>
       </div>
@@ -64,52 +65,56 @@ export function AssetDetailView({
 
       {asset !== undefined && (
         <>
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="rounded-lg border border-border bg-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-xl font-semibold tracking-tight text-slate-900">
+                  <h2 className="text-xl font-semibold tracking-tight text-ink">
                     {asset.name}
                   </h2>
                   <EcosystemBadge ecosystem={asset.ecosystem} />
-                  <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-medium text-slate-800">
+                  <span className="rounded border border-border bg-subtle px-2 py-0.5 font-mono text-xs font-medium text-ink">
                     {asset.version}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">
-                  Added{" "}
-                  <span className="font-mono tabular-nums text-slate-700">
-                    {formatDate(asset.created_at)}
-                  </span>
-                </p>
               </div>
 
               {matches !== undefined && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-right">
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                <div className="rounded-lg border border-border bg-subtle px-3.5 py-2 text-right">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-muted">
                     Active Matches
                   </div>
-                  <div className="font-mono text-lg font-semibold tabular-nums text-slate-900">
+                  <div className="font-mono text-lg font-semibold tabular-nums text-ink">
                     {matches.length}
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="mt-4 border-t border-slate-100 pt-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Notes
+            <dl className="mt-4 grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
+              <div>
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Notes
+                </dt>
+                <dd className="mt-1 text-sm text-ink">
+                  {asset.notes || (
+                    <span className="text-muted">No notes recorded.</span>
+                  )}
+                </dd>
               </div>
-              <p className="mt-1 text-sm text-slate-700">
-                {asset.notes || (
-                  <span className="text-slate-400">No notes recorded.</span>
-                )}
-              </p>
-            </div>
+              <div>
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Added
+                </dt>
+                <dd className="mt-1 text-sm tabular-nums text-ink">
+                  {formatDate(asset.created_at)}
+                </dd>
+              </div>
+            </dl>
           </div>
 
           <div className="space-y-3">
-            <h3 className="text-base font-semibold tracking-tight text-slate-900">
+            <h3 className="text-base font-semibold tracking-tight text-ink">
               Active exposures
             </h3>
 
@@ -128,19 +133,19 @@ export function AssetDetailView({
               !matchesQuery.isError &&
               matches !== undefined &&
               (matches.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-6 py-10 text-center shadow-xs">
+                <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-10 text-center">
                   <ShieldCheckIcon />
-                  <h4 className="mt-3 text-sm font-semibold text-slate-900">
+                  <h4 className="mt-3 text-sm font-semibold text-ink">
                     No active matches for {asset.name}
                   </h4>
-                  <p className="mt-1 max-w-md text-sm text-slate-600">
+                  <p className="mt-1 max-w-md text-sm text-muted">
                     Run <strong>Sync now</strong> on the Dashboard to refresh
                     OSV.dev and CISA KEV results for your watchlist.
                   </p>
                   <button
                     type="button"
                     onClick={onGoToDashboard}
-                    className="mt-4 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50"
+                    className="mt-4 rounded-lg border border-border-strong bg-surface px-3.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-subtle"
                   >
                     Go to Dashboard
                   </button>

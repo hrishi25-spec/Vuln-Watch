@@ -4,7 +4,7 @@ import { listAssets } from "./api";
 import { DashboardView } from "./Dashboard";
 import { WatchlistView } from "./Watchlist";
 import { AssetDetailView } from "./AssetDetail";
-import { BrandMark } from "./ui";
+import { BrandMark, ThemeToggle } from "./ui";
 
 /**
  * App shell: persistent top bar + view switching by state (no router library).
@@ -27,58 +27,58 @@ export default function App() {
 
   const navButtonClass = (active: boolean) =>
     active
-      ? "inline-flex items-center gap-2 rounded-lg bg-white/12 px-3.5 py-1.5 text-sm font-medium text-white shadow-2xs ring-1 ring-inset ring-white/15 focus-visible:outline-sky-400"
-      : "inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/8 hover:text-white focus-visible:outline-sky-400";
+      ? "inline-flex h-8 items-center gap-2 rounded-md bg-raised px-3 text-sm font-medium text-ink shadow-sm ring-1 ring-border"
+      : "inline-flex h-8 items-center gap-2 rounded-md px-3 text-sm font-medium text-muted transition-colors hover:bg-subtle hover:text-ink";
 
   return (
-    <div className="min-h-screen bg-[#f4f6f9] text-slate-900">
-      <header className="border-b border-slate-800 bg-slate-950 text-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-page font-sans text-ink">
+      <header className="sticky top-0 z-20 border-b border-border bg-surface">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <BrandMark />
             <div className="flex items-baseline gap-2.5">
-              <h1 className="text-base font-semibold tracking-tight text-white sm:text-lg">
+              <h1 className="text-base font-semibold tracking-tight text-ink">
                 Vuln Watch
               </h1>
-              <span className="hidden rounded border border-slate-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-medium tracking-wide text-slate-400 sm:inline-block">
+              <span className="hidden font-mono text-[11px] tracking-wide text-muted md:inline-block">
                 OSV · CISA KEV
               </span>
             </div>
           </div>
 
-          <nav className="flex items-center gap-1.5" aria-label="Primary views">
-            <button
-              type="button"
-              aria-pressed={view.kind === "dashboard"}
-              onClick={() => setView({ kind: "dashboard" })}
-              className={navButtonClass(view.kind === "dashboard")}
+          <div className="flex items-center gap-2">
+            <nav
+              className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-subtle p-1"
+              aria-label="Primary views"
             >
-              Dashboard
-            </button>
-            <button
-              type="button"
-              aria-pressed={view.kind !== "dashboard"}
-              onClick={() => setView({ kind: "watchlist" })}
-              className={navButtonClass(view.kind !== "dashboard")}
-            >
-              <span>Watchlist</span>
-              {assetCount !== undefined && (
-                <span
-                  className={`rounded-full px-2 py-0.5 font-mono text-[11px] tabular-nums ${
-                    view.kind !== "dashboard"
-                      ? "bg-white/15 text-white"
-                      : "bg-slate-800 text-slate-300"
-                  }`}
-                >
-                  {assetCount}
-                </span>
-              )}
-            </button>
-          </nav>
+              <button
+                type="button"
+                aria-pressed={view.kind === "dashboard"}
+                onClick={() => setView({ kind: "dashboard" })}
+                className={navButtonClass(view.kind === "dashboard")}
+              >
+                Dashboard
+              </button>
+              <button
+                type="button"
+                aria-pressed={view.kind !== "dashboard"}
+                onClick={() => setView({ kind: "watchlist" })}
+                className={navButtonClass(view.kind !== "dashboard")}
+              >
+                <span>Watchlist</span>
+                {assetCount !== undefined && (
+                  <span className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted ring-1 ring-inset ring-border">
+                    {assetCount}
+                  </span>
+                )}
+              </button>
+            </nav>
+            <ThemeToggle />
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8">
         {view.kind === "dashboard" && <DashboardView />}
         {view.kind === "watchlist" && (
           <WatchlistView
