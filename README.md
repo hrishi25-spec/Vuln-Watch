@@ -66,11 +66,11 @@ cd web && npm install && npm run dev   # terminal 2: frontend on http://localhos
 
 Open <http://localhost:5173>.
 
-### Frontend (production build)
+### Frontend (test, type-check, and production build)
 
 ```sh
 cargo run -p vulnwatch-server   # terminal 1: API on 127.0.0.1:3000
-cd web && npm run build && npm run preview   # terminal 2
+cd web && npm test && npm run typecheck && npm run build && npm run preview   # terminal 2
 ```
 
 `npm run build` type-checks first; output lands in `web/dist/`
@@ -326,6 +326,12 @@ Design notes consolidated from Steps 1–8:
   provides a text label (and a raw CVSS vector we keep for display);
   no numeric score is computed, and records without a label fall
   through to the fix check.
+- **Shared advisory display fields.** Priority, `in_kev`,
+  `severity`, and `fixed_versions` are stored per match, but
+  `cvss_vector` and `vuln_aliases` are stored per `vuln_id` — so if
+  two watched assets match the same advisory and a later asset's
+  scan lacks a sibling duplicate record, the shared
+  `cvss_vector`/alias set reflects the latest scanned asset.
 - **`create_if_missing` database.** A missing SQLite file is
   created on startup — convenient locally, but a typo'd
   `DATABASE_URL` silently starts a fresh empty database.

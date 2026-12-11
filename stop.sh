@@ -45,7 +45,9 @@ for d in /proc/[0-9]*; do
   exe=$(exe_of "$pid")
   exe_base=${exe##*/}
 
-  if [[ $cwd == "$ROOT" && $cmd == *run.sh* ]]; then
+  # Launcher must be an actual shell running run.sh — not any process
+  # in $ROOT merely mentioning it in its arguments (vim/cat run.sh).
+  if [[ $cwd == "$ROOT" && ( $exe_base == bash || $exe_base == sh ) && $cmd == *run.sh* ]]; then
     launchers+=("$pid")
   elif [[ $exe == "$ROOT/target/release/vulnwatch-server" || $exe == "$ROOT/target/debug/vulnwatch-server" || ( $cwd == "$ROOT" && $exe_base == vulnwatch-server ) ]]; then
     # The cwd+exe-name arm also catches CARGO_TARGET_DIR builds (F-13).

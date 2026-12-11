@@ -126,7 +126,9 @@ bootstrap_env() {
   fi
 
   local bind_addr bind_host
-  bind_addr=$(env_value BIND_ADDR)
+  # An exported BIND_ADDR wins over .env, matching dotenvy::dotenv()
+  # in the server (which never overrides existing env vars).
+  bind_addr=${BIND_ADDR:-$(env_value BIND_ADDR)}
   bind_addr=${bind_addr:-127.0.0.1:3000}
   if [[ $bind_addr != *:* ]]; then
     die "Could not parse HOST:PORT from BIND_ADDR='$bind_addr' in .env (expected HOST:PORT)"
@@ -155,7 +157,7 @@ port_in_use() {
   local p=$1
   if command -v ss >/dev/null 2>&1; then
     ss -ltn 2>/dev/null | awk -v port=":$p" 'NR > 1 && $4 ~ port "$" { found = 1 } END { exit !found }'
-  elif curl -s -o /dev/null --max-time 1 "http://${connect_host:-127.0.0.1}:$p/" 2>/dev/null; then
+  elif curl -s --noproxy '*' -o /dev/null --max-time 1 "http://${connect_host:-127.0.0.1}:$p/" 2>/dev/null; then
     return 0
   else
     local tcp_host=${connect_host:-127.0.0.1}
@@ -189,7 +191,7 @@ wait_for_url() {
     if [[ -n $pid ]] && ! kill -0 "$pid" 2>/dev/null; then
       return 2
     fi
-    if curl -fsS -o /dev/null --max-time 2 "$url" 2>/dev/null; then
+    if curl --noproxy '*' -fsS -o /dev/null --max-time 2 "$url" 2>/dev/null; then
       return 0
     fi
     sleep 0.5
@@ -247,7 +249,7 @@ start_frontend() { # base_url label cmd...
     *) die "${label^} did not answer on $url within 30s." ;;
   esac
 
-  code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "$url/api/assets" || true)
+  code=$(curl --noproxy '*' -s -o /dev/null --max-time 5 -w '%{http_code}' "$url/api/assets" || true)
   [[ $code == 200 ]] ||
     die "Frontend is up but its /api proxy returned '$code' (expected 200). Check that the backend runs on $VITE_API_TARGET and matches the proxy in web/vite.config.ts."
 }

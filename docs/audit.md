@@ -39,6 +39,8 @@ flowchart LR
 
 **Bottom line on `1696a0a`:** All **13 original remediation targets (`F-01`–`F-13`)** were addressed, formatting passes, test count rose from `88` to `93` passing automated tests (`+5` in `vulnwatch-core`), and zero Critical/High security issues exist. However, reviewing `1696a0a` uncovered **1 documentation-contract regression (`R-01` — two `.expect(...)` calls in production code)**, **2 subtle concurrency/race edge cases (`R-02` `list_matches` snapshot skew; `R-03` mid-sync asset edit/delete handling)**, **1 quadratic scan/allocation in CVSS merge (`R-04`)**, **1 IPv6 loopback mismatch in `run.sh` (`R-05`)**, and **4 minor polish/test-hygiene items (`R-06` + open `F-14` coverage gaps)**.
 
+**Resolution update (`2cfaa8d` and follow-ups):** `R-01`–`R-05` and `R-06a`–`R-06c` are **resolved** in `2cfaa8d`, as are the `kev.rs` streamed-cap test and the `server` 408-timeout test from `R-06d`/`F-14`. Post-`2cfaa8d` work in the current working tree completes `R-06d`/`F-14` with the frontend Vitest suite (`App.test.tsx`, `MatchTable.test.tsx`, `Dashboard.test.tsx`, `Watchlist.test.tsx`) along with follow-up hardening (`kev.rs` `.no_proxy()` and `StatusCode::OK` checks, `osv.rs` ID/summary/alias trimming, `MatchTable` per-row pending/error guards and desktop expand toggle, `Dashboard` placeholder-data and empty-state guards, `Watchlist` confirm-delete hover contrast and mutation cache-settle fixes, and `run.sh`/`stop.sh` proxy/matcher guards).
+
 ---
 
 ## 2. Prior Review Reconciliation (`docs/REVIEW.md`)
@@ -55,8 +57,8 @@ flowchart LR
 
 | Trust Boundary | Mechanism & Source Location | Status at `1696a0a` |
 | --- | --- | --- |
-| **DB / SQL queries** | Static SQL strings with `?` binds in `core/src/db.rs` and `core/src/matcher.rs`; `PRAGMA foreign_keys = ON` per connection (`db.rs`). | **Sound, with minor read-consistency gap (`R-02`).** `list_matches` binds `Option` filters into constant SQL predicates (`core/src/db.rs:L624-L669`); `delete_orphan_vulnerabilities` uses `NOT IN (SELECT vuln_id FROM matches)` where `matches.vuln_id` is `NOT NULL`. However, `list_matches` issues its two read queries on `&SqlitePool` outside a transaction (`R-02`). |
-| **HTTP -> Server boundary** | `require_local_host`, `is_json_content_type` (`server/src/main.rs:L260-L271`), `AllowedHosts` (`L331-L336`), `DefaultBodyLimit::max(16 * 1024)`, `TimeoutLayer` 30 s (excluded on `/api/sync`), no CORS layer, `listener.local_addr()` (`L631`), `shutdown_signal` (`L560-L581`). | **Sound.** Cross-origin `POST` simple requests fail `Content-Type: application/json` (`415`); preflighted methods fail without CORS headers (`405`); DNS rebinding fails `Host` (`403`); `[::1]:<port>` and ephemeral `:0` now work (`F-07`). Production `.expect(...)` added in `shutdown_signal()` violates `README.md:L297-L299` (**`R-01`**). Also `run.sh` still hardcodes `127.0.0.1` for IPv6 `[::1]` startup (**`R-05`**). |
+| **DB / SQL queries** | Static SQL strings with `?` binds in `core/src/db.rs` and `core/src/matcher.rs`; `PRAGMA foreign_keys = ON` per connection (`db.rs`). | **Sound.** (`R-02` snapshot race resolved in `2cfaa8d` — both `list_matches` queries share one transaction.) `list_matches` binds `Option` filters into constant SQL predicates (`core/src/db.rs:L624-L669`); `delete_orphan_vulnerabilities` uses `NOT IN (SELECT vuln_id FROM matches)` where `matches.vuln_id` is `NOT NULL`. Both `list_matches` queries now run inside one transaction on the same connection. |
+| **HTTP -> Server boundary** | `require_local_host`, `is_json_content_type` (`server/src/main.rs:L260-L271`), `AllowedHosts` (`L331-L336`), `DefaultBodyLimit::max(16 * 1024)`, `TimeoutLayer` 30 s (excluded on `/api/sync`), no CORS layer, `listener.local_addr()` (`L631`), `shutdown_signal` (`L560-L581`). | **Sound.** Cross-origin `POST` simple requests fail `Content-Type: application/json` (`415`); preflighted methods fail without CORS headers (`405`); DNS rebinding fails `Host` (`403`); `[::1]:<port>` and ephemeral `:0` now work (`F-07`). The `shutdown_signal()` `.expect(...)` production hits (**`R-01`**) were removed in `2cfaa8d` (warn + pending fallback), restoring the zero-`expect` contract. `run.sh` now derives its connect host from `BIND_ADDR`, including `[::1]` (**`R-05`**, resolved in `2cfaa8d`). |
 | **Error sanitization** | `ApiError::into_response`, `jsonify_error_responses` (`L308` drops `_body` zero-copy), `record_scan_outcome` (`core/src/matcher.rs:L730-L773`). | **Sound.** Client responses emit `{"error":"..."}` with generic messages; raw `sqlx`/`reqwest` causes stay in `tracing::error!`. `NewAsset::validate` echoes bounded user-supplied `name`/`version` strings in `Validation` errors (JSON-escaped, rendered as React text nodes). |
 | **Server -> External feeds** | `kev::http_client`, `kev::read_body_capped` (`core/src/kev.rs:L84`), single-pass object check + `from_slice` (`kev.rs:L121-L127`, `osv.rs:L224-L230`), `osv::add_page_bytes` `checked_add` (`osv.rs:L369`), fixed HTTPS URLs. | **Sound.** `.https_only(true)` blocks `https -> http` redirect downgrades; no decompression features enabled in `reqwest`, so streamed byte caps defeat compressed/chunked payload bombs; truncated OSV pagination returns `Err` without marking matches `Fixed`. |
 | **Browser / UI rendering** | Pure React JSX nodes; `SummaryText` (`web/src/ui.tsx`), `VulnerabilityId` regex guard (`web/src/MatchTable.tsx`), `cspMetaPlugin` (`web/vite.config.ts`). | **Sound.** Zero `dangerouslySetInnerHTML`. External links emit only for strict `CVE-*` / `GHSA-*` patterns (`encodeURIComponent`, `rel="noopener noreferrer"`). CSP `<meta>` precedes `<script>`/`<link>` in built HTML; reverse proxies serving `dist/` should still add HTTP `X-Frame-Options` / `frame-ancestors` and `X-Content-Type-Options: nosniff` headers. |
@@ -74,16 +76,16 @@ All 14 findings (`F-01`–`F-14`) from the baseline audit of `7fd1717`, mapped t
 | **F-02** | Medium | Core / Data Integrity | `core/src/db.rs:L228-L247` | `update_asset` left stale `matches` attached after coordinate change. | **Resolved** (`core/src/db.rs:L237-L281`, test `L909-L961`; see **`R-03`** for mid-sync `PUT`). |
 | **F-03** | Medium | Core / Memory & DoS | `core/src/kev.rs:L117-L127`, `core/src/osv.rs:L223-L231` | Double-parse via `serde_json::Value` DOM tree (up to 32 MiB/page JSON) just to check `.is_object()`. | **Resolved** (`kev.rs:L84, L121-L127`, `osv.rs:L224-L230, L369, L490-L498`). |
 | **F-04** | Medium | Frontend / State | `web/src/App.tsx:L81-L97`, `web/src/Dashboard.tsx:L160-L223` | Tab switching unmounted `DashboardView`, losing sync spinner, `lastReport`, and errors. | **Resolved** (sync state/mutation lifted to `web/src/App.tsx:L33-L65, L121-L130`; view filter/search remain per-mount by design). |
-| **F-05** | Low-Med | Core / Concurrency | `core/src/matcher.rs:L585-L689` | Deleting an asset mid-sync caused FK failure in `apply_scan_results`, incrementing `assets_failed`. | **Partially Resolved -> [`R-03`](#r-03-mid-sync-deleted--edited-asset-race-and-report-inflation-coresrcmatcherrs)** (`asset_exists` added at `L355-L362`, but still sleeps/queries OSV, inflates `assets_ok`, and ignores mid-sync `PUT` edits). |
+| **F-05** | Low-Med | Core / Concurrency | `core/src/matcher.rs:L585-L689` | Deleting an asset mid-sync caused FK failure in `apply_scan_results`, incrementing `assets_failed`. | **Resolved** in `2cfaa8d` (`R-03`: `apply_scan_results_checked` + `sync_all` re-fetch; deleted/edited mid-sync assets skip cleanly with no report inflation). |
 | **F-06** | Low-Med | Core / Deduplication | `core/src/matcher.rs:L235-L254`, `L351-L358` | Sticky representative included `fixed` rows equally with active `acknowledged`/`ignored` rows. | **Resolved** (`matcher.rs:L240-L259, L370-L386`, test `L1562-L1586`; see **`R-06c`** for test improvement). |
 | **F-07** | Low-Med | Server / Networking | `server/src/main.rs:L339-L343`, `L622-L629` | `AllowedHosts` omitted `[::1]:<port>` and used `config.bind_addr` instead of `listener.local_addr()`. | **Resolved** (`server/src/main.rs:L331-L336, L631, L1039-L1042`; see **`R-05`** for `run.sh`). |
-| **F-08** | Low | Core / Performance | `core/src/db.rs:L647-L675` | `list_matches` ran N+1 query for `vuln_aliases`. | **Partially Resolved -> [`R-02`](#r-02-cross-query-snapshot-race-in-dblist_matches-coresrcdbrs)** (single bulk query added at `L680-L706`, but runs outside a transaction). |
+| **F-08** | Low | Core / Performance | `core/src/db.rs:L647-L675` | `list_matches` ran N+1 query for `vuln_aliases`. | **Resolved** in `2cfaa8d` (single bulk alias query, and both queries now share one transaction — `R-02`). |
 | **F-09** | Low | Frontend / UX & Cache | `web/src/main.tsx:L29`, `AssetDetail.tsx`, `Watchlist.tsx`, `ui.tsx`, `Dashboard.tsx` | 3x 4xx retries, missing-asset match fetch, undismissable `deleteError`, stale `editingId`, mobile parity gaps, telemetry context. | **Resolved** (`main.tsx:L33-L44`, `AssetDetail.tsx:L38`, `Dashboard.tsx:L99-L163, L259-L272`, `Watchlist.tsx:L34-L111, L138, L198, L216-L226, L246-L248, L395`, `ui.tsx:L85-L124`; minor hover bug -> **`R-06b`**). |
 | **F-10** | Low | Server / API Errors | `server/src/main.rs:L455` | `status_filter` error omitted `all`. | **Resolved** (`server/src/main.rs:L448`, test `L1119-L1122`). |
-| **F-11** | Low | Core / Hygiene & Display | `core/src/db.rs`, `matcher.rs`, `osv.rs`, `Cargo.toml` | `cargo fmt` failure, string unique check, hidden sibling aliases/CVSS, `CVSS_V3` empty order, `tokio`/crate deps. | **Mostly Resolved** (`fmt` clean; `is_unique_violation` `db.rs:L171-L175`; merged aliases/CVSS `matcher.rs:L435-L477`; `CVSS_V3->V4->V2` `osv.rs:L282-L305`; `core` re-exports + `tokio` split). Follow-ups: **`R-04`** & **`R-06a`**; SQLite case-sensitive asset `UNIQUE` remains intentional/noted. |
-| **F-12** | Info | Cleanup / A11y / Ops | `server/src/main.rs`, `MatchTable.tsx`, `kev.rs` | Duplicate JSON CT check, discarded `to_bytes`, `Vec` alloc in CVE check, no graceful shutdown, `tabIndex={0}` on static badges, dead `sticky top-0`. | **Resolved with Regression -> [`R-01`](#r-01-production-expect-calls-in-shutdown_signal-serversrcmainrs)** (`is_json_content_type` `L260-L271`, `_body` `L308`, zero-alloc `is_valid_cve_id` `kev.rs:L173-L186`, `MatchTable.tsx:L145-L185, L343`, `shutdown_signal()` `L560-L581` introduced `.expect`). |
-| **F-13** | Info | Tooling / Scripts | `web/vite.config.ts`, `run.sh`, `stop.sh` | Vite proxy port hardcoded, `env_value()` quotes, `curl --max-time`, `CARGO_TARGET_DIR`, `stop.sh` ports. | **Partially Resolved -> [`R-05`](#r-05-runsh-hardcodes-127001-instead-of-bind_addr-host--stopsh-comment-stripping)** (`VITE_API_TARGET`, `env_value` `L119`, `CARGO_TARGET_DIR` `L188`, `--max-time 5` `L235`, `stop.sh:L50, L65-L71` done, but IPv6 host & `stop.sh` inline comments remain). |
-| **F-14** | Info | Testing Coverage | `web/`, `core/src/kev.rs`, `server/src/main.rs` | No frontend tests, no mock-stream test for `kev::read_body_capped`, no 408 timeout integration test. | **Open** (not changed in `1696a0a`). |
+| **F-11** | Low | Core / Hygiene & Display | `core/src/db.rs`, `matcher.rs`, `osv.rs`, `Cargo.toml` | `cargo fmt` failure, string unique check, hidden sibling aliases/CVSS, `CVSS_V3` empty order, `tokio`/crate deps. | **Resolved** (`fmt` clean; `is_unique_violation` `db.rs:L171-L175`; merged aliases/CVSS `matcher.rs:L435-L477`; `CVSS_V3->V4->V2` `osv.rs:L282-L305`; `core` re-exports + `tokio` split; follow-ups `R-04`/`R-06a` resolved in `2cfaa8d`). SQLite case-sensitive asset `UNIQUE` remains intentional/noted. |
+| **F-12** | Info | Cleanup / A11y / Ops | `server/src/main.rs`, `MatchTable.tsx`, `kev.rs` | Duplicate JSON CT check, discarded `to_bytes`, `Vec` alloc in CVE check, no graceful shutdown, `tabIndex={0}` on static badges, dead `sticky top-0`. | **Resolved** in `2cfaa8d` (the `R-01` `.expect` regression in `shutdown_signal()` replaced with warn + pending fallback; zero production `unwrap`/`expect`/`panic!`/`unsafe` hits outside `#[cfg(test)]`). |
+| **F-13** | Info | Tooling / Scripts | `web/vite.config.ts`, `run.sh`, `stop.sh` | Vite proxy port hardcoded, `env_value()` quotes, `curl --max-time`, `CARGO_TARGET_DIR`, `stop.sh` ports. | **Resolved** in `2cfaa8d` (`R-05`: `BIND_ADDR` host+port parsing incl. `[::1]`/`0.0.0.0`/`[::]` connect-host mapping in `run.sh`; inline `# comment` stripping in `stop.sh`). |
+| **F-14** | Info | Testing Coverage | `web/`, `core/src/kev.rs`, `server/src/main.rs` | No frontend tests, no mock-stream test for `kev::read_body_capped`, no 408 timeout integration test. | **Partially Resolved** (`kev.rs` streamed-cap mock test and `server` 408-timeout integration test added in `2cfaa8d`; frontend Vitest suite added after `2cfaa8d`, present in the working tree uncommitted). |
 
 ---
 
@@ -116,16 +118,16 @@ This section covers every remaining, partially fixed, or newly introduced issue 
 
 | ID | Severity | Area | Current Location (`1696a0a`) | Summary |
 | --- | --- | --- | --- | --- |
-| **R-01** | **Low-Med** | Server / Panics & Docs Contract | `server/src/main.rs:L560-L581` (vs `README.md:L297-L299`) | `shutdown_signal()` uses `.expect(...)` twice in production code (the only production `unwrap`/`expect`/`panic!`/`unsafe` hits in the workspace). |
-| **R-02** | **Low-Med** | Core / Concurrency | `core/src/db.rs:L635-L706` | `list_matches` executes its main `matches` query and its `vuln_aliases` bulk query separately on `&SqlitePool` outside a transaction, creating a WAL snapshot race where aliases can silently disappear (`aliases: []`). |
-| **R-03** | **Medium** | Core / Concurrency & Sync Semantics | `core/src/matcher.rs:L355-L362, L684-L700, L754-L760` | `sync_all` sleeps 200 ms + queries OSV for mid-sync deleted assets, `record_scan_outcome` increments `assets_ok`/`skipped_records` for deleted assets, and mid-sync `PUT /api/assets/{id}` coordinate/version edits still get pre-edit OSV matches attached. |
-| **R-04** | **Low** | Core / Complexity | `core/src/matcher.rs:L451-L466` | `merged_cvss` allocates a `Vec<&str>` and performs an `O(\|vulns\|)` `.find(...)` scan per group member instead of one zero-alloc `min_by_key` pass over `group.member_indices`. |
-| **R-05** | **Low** | Tooling / IPv6 & Scripts | `run.sh:L128-L150, L192, L197, L237, L276, L285`; `stop.sh:L67` | `run.sh` hardcodes `127.0.0.1` instead of extracting host from `BIND_ADDR` (breaking `BIND_ADDR=[::1]:3000` even though `server` now allows `[::1]`), and `stop.sh` does not strip inline `# comments`. |
-| **R-06** | **Info** | Cleanup & Test Hygiene | `core/src/osv.rs:L285-L305`; `web/src/ui.tsx:L105`; `core/src/matcher.rs:L1562-L1586` | Four small items: (a) 4x duplicated `severity` filter/find chains in `osv.rs`, (b) invisible `hover:bg-danger-bg` inside `bg-danger-bg` on `ErrorBanner` Dismiss button, (c) `#[tokio::test]` on synchronous test + missing DB test in `matcher.rs`, and (d) remaining **`F-14`** test suite gaps. |
+| **R-01** | **Low-Med** | Server / Panics & Docs Contract | `server/src/main.rs:L560-L581` (vs `README.md:L297-L299`) | `shutdown_signal()` uses `.expect(...)` twice in production code (the only production `unwrap`/`expect`/`panic!`/`unsafe` hits in the workspace). **Resolved** in `2cfaa8d`. |
+| **R-02** | **Low-Med** | Core / Concurrency | `core/src/db.rs:L635-L706` | `list_matches` executes its main `matches` query and its `vuln_aliases` bulk query separately on `&SqlitePool` outside a transaction, creating a WAL snapshot race where aliases can silently disappear (`aliases: []`). **Resolved** in `2cfaa8d`. |
+| **R-03** | **Medium** | Core / Concurrency & Sync Semantics | `core/src/matcher.rs:L355-L362, L684-L700, L754-L760` | `sync_all` sleeps 200 ms + queries OSV for mid-sync deleted assets, `record_scan_outcome` increments `assets_ok`/`skipped_records` for deleted assets, and mid-sync `PUT /api/assets/{id}` coordinate/version edits still get pre-edit OSV matches attached. **Resolved** in `2cfaa8d`. |
+| **R-04** | **Low** | Core / Complexity | `core/src/matcher.rs:L451-L466` | `merged_cvss` allocates a `Vec<&str>` and performs an `O(\|vulns\|)` `.find(...)` scan per group member instead of one zero-alloc `min_by_key` pass over `group.member_indices`. **Resolved** in `2cfaa8d`. |
+| **R-05** | **Low** | Tooling / IPv6 & Scripts | `run.sh:L128-L150, L192, L197, L237, L276, L285`; `stop.sh:L67` | `run.sh` hardcodes `127.0.0.1` instead of extracting host from `BIND_ADDR` (breaking `BIND_ADDR=[::1]:3000` even though `server` now allows `[::1]`), and `stop.sh` does not strip inline `# comments`. **Resolved** in `2cfaa8d`. |
+| **R-06** | **Info** | Cleanup & Test Hygiene | `core/src/osv.rs:L285-L305`; `web/src/ui.tsx:L105`; `core/src/matcher.rs:L1562-L1586` | Four small items: (a) 4x duplicated `severity` filter/find chains in `osv.rs`, (b) invisible `hover:bg-danger-bg` inside `bg-danger-bg` on `ErrorBanner` Dismiss button, (c) `#[tokio::test]` on synchronous test + missing DB test in `matcher.rs`, and (d) remaining **`F-14`** test suite gaps. **Resolved (a–c)** in `2cfaa8d`; (d) backend tests resolved in `2cfaa8d`, frontend suite post-`2cfaa8d`. |
 
 ---
 
-### [R-01] Production `.expect()` Calls in `shutdown_signal()` (`server/src/main.rs:L560-L581`)
+### [R-01] Production `.expect()` Calls in `shutdown_signal()` (`server/src/main.rs:L560-L581`) — Resolved in `2cfaa8d`
 
 - **Root Cause & Contract Violation:**
   - `README.md:L297-L299` documents the invariant: *"No `unwrap`/`expect`/`panic!`/`unsafe` in production code (Step 7 grep pass): all hits are inside `#[cfg(test)]` modules; production paths return `AppError` or a documented fallback."*
@@ -189,7 +191,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
 
 ---
 
-### [R-02] Cross-Query Snapshot Race in `db::list_matches` (`core/src/db.rs:L635-L706`)
+### [R-02] Cross-Query Snapshot Race in `db::list_matches` (`core/src/db.rs:L635-L706`) — Resolved in `2cfaa8d`
 
 - **Root Cause:**
   `list_matches` executes two independent queries directly on `pool`:
@@ -252,7 +254,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
 
 ---
 
-### [R-03] Mid-Sync Deleted / Edited Asset Race and Report Inflation (`core/src/matcher.rs`)
+### [R-03] Mid-Sync Deleted / Edited Asset Race and Report Inflation (`core/src/matcher.rs`) — Resolved in `2cfaa8d`
 
 - **Root Causes (`core/src/matcher.rs:L355-L362`, `L684-L700`, `L754-L760`):**
   1. **Wasted delay + network query on mid-sync `DELETE` (`L684-L700`):** `sync_all` snapshots `assets` at `L669`, then loops sleeping `SYNC_DELAY` (`200ms`) and calling `osv::query_osv_counted` without re-checking whether each asset still exists before hitting OSV.
@@ -445,7 +447,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
 
 ---
 
-### [R-04] Redundant Allocation & `O(|vulns|)` Scan in `merged_cvss` (`core/src/matcher.rs:L451-L466`)
+### [R-04] Redundant Allocation & `O(|vulns|)` Scan in `merged_cvss` (`core/src/matcher.rs:L451-L466`) — Resolved in `2cfaa8d`
 
 - **Root Cause:**
   `merged_cvss` collects `Vec<&str>` of member IDs, sorts strings, then iterates sorted IDs calling `vulns.iter().find(|v| v.id == *id)`. That adds a heap allocation per duplicate group, scans all of `vulns` up to `|group|` times, and would only ever inspect the first matching `v.id` if `vulns` contained duplicate IDs.
@@ -489,7 +491,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
 
 ---
 
-### [R-05] `run.sh` Hardcodes `127.0.0.1` Instead of `BIND_ADDR` Host & `stop.sh` Comment Stripping
+### [R-05] `run.sh` Hardcodes `127.0.0.1` Instead of `BIND_ADDR` Host & `stop.sh` Comment Stripping — Resolved in `2cfaa8d`
 
 - **Root Cause (`run.sh:L128-L151, L192, L197, L237, L276, L285`; `stop.sh:L67`):**
   1. `server/src/main.rs:L335` explicitly added `[::1]:<port>` support for IPv6 loopback binds (`BIND_ADDR=[::1]:3000`). However, `run.sh` extracts `port=${bind_addr##*:}` and hardcodes `127.0.0.1` everywhere (`api_url`, `VITE_API_TARGET`, `port_in_use` curl/`/dev/tcp` fallback, log output, and `start_frontend` error text at `L237`). It also accepts malformed `BIND_ADDR=3000` (missing `:`) because `${bind_addr##*:}` evaluates to `3000`.
@@ -621,7 +623,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
 
 ### [R-06] Small Cleanup & Test Coverage Items (`core/`, `web/`, `server/`)
 
-#### [R-06a] Deduplicate `cvss_vector` Preference Chain (`core/src/osv.rs:L285-L305`)
+#### [R-06a] Deduplicate `cvss_vector` Preference Chain (`core/src/osv.rs:L285-L305`) — Resolved in `2cfaa8d`
 - **Root Cause:** `record.severity.iter().filter(|s| !s.score.is_empty()).find(...)` is copy-pasted for `"CVSS_V3"`, `"CVSS_V4"`, `"CVSS_V2"`, and fallback.
 - **Exact Change (`core/src/osv.rs`):**
 ```diff
@@ -662,7 +664,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
          .map(|s| s.score.clone());
 ```
 
-#### [R-06b] Invisible Hover Background on `ErrorBanner` Dismiss Button (`web/src/ui.tsx:L97, L105`)
+#### [R-06b] Invisible Hover Background on `ErrorBanner` Dismiss Button (`web/src/ui.tsx:L97, L105`) — Resolved in `2cfaa8d`
 - **Root Cause:** The outer `ErrorBanner` container (`L97`) uses `bg-danger-bg`, and the **Dismiss** `<button>` (`L105`) sets `hover:bg-danger-bg` — producing zero visual background contrast on hover (unlike **Retry** at `L114`, which pairs `bg-surface` with `border-danger-border`).
 - **Exact Change (`web/src/ui.tsx`):**
 ```diff
@@ -679,7 +681,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
                Dismiss
 ```
 
-#### [R-06c] Sync Test Attribute & DB Integration Coverage for Sticky Active Priority (`core/src/matcher.rs:L1562-L1586`)
+#### [R-06c] Sync Test Attribute & DB Integration Coverage for Sticky Active Priority (`core/src/matcher.rs:L1562-L1586`) — Resolved in `2cfaa8d`
 - **Root Cause:**
   1. `active_sticky_match_beats_fixed_sticky_match` is marked `#[tokio::test]` (`L1562`) on an `async fn` containing zero `.await` expressions.
   2. It only exercises `representative_id(...)` in memory rather than proving an end-to-end DB `apply_scan_results` merge keeps an `Acknowledged` `PYSEC-2026-222` match intact without reviving a `Fixed` `GHSA-aaaa` row.
@@ -691,7 +693,7 @@ This section covers every remaining, partially fixed, or newly introduced issue 
      - Apply `[GHSA-aaaa, bridge-with-aliases([GHSA-aaaa, PYSEC-2026-222]), PYSEC-2026-222]`.
      - Assert `PYSEC-2026-222` stays `MatchStatus::Acknowledged` and `GHSA-aaaa` stays `MatchStatus::Fixed` (not revived).
 
-#### [R-06d / F-14] Remaining Open Test Coverage Gaps (`web/`, `kev.rs`, `server/src/main.rs`)
+#### [R-06d / F-14] Remaining Open Test Coverage Gaps (`web/`, `kev.rs`, `server/src/main.rs`) — Resolved (`2cfaa8d` backend tests + post-`2cfaa8d` Vitest suite)
 1. **Frontend tests (`web/package.json`):** No test runner or component tests exist yet. Consider adding `vitest` + `@testing-library/react` to verify:
    - Tab switch during pending sync preserves `Sync now` disabled state and displays `SyncReportSummary` on return (`App.tsx`).
    - Deleting an edited asset mid-edit resets `editingId` cleanly (`Watchlist.tsx`).
@@ -720,6 +722,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo audit
 npm --prefix web run typecheck
+npm --prefix web test
 npm --prefix web audit
 npm --prefix web run build
 ```

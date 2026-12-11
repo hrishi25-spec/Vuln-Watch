@@ -62,7 +62,7 @@ function AssetRowActions({
           disabled={formBusy}
           aria-label={`Confirm delete ${asset.name}`}
           onClick={onConfirmDelete}
-          className="rounded-md bg-danger-solid px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-danger-solid disabled:opacity-50"
+          className="rounded-md bg-danger-solid px-2.5 py-1 text-xs font-medium text-white transition-colors hover:opacity-90 disabled:opacity-50"
         >
           {deletePending ? "Removing…" : "Delete"}
         </button>
@@ -141,21 +141,24 @@ export function WatchlistView({
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   function invalidateLists() {
-    void queryClient.invalidateQueries({ queryKey: ["assets"] });
-    void queryClient.invalidateQueries({ queryKey: ["matches"] });
+    return Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["assets"] }),
+      queryClient.invalidateQueries({ queryKey: ["matches"] }),
+    ]);
   }
 
   const saveMutation = useMutation({
     mutationFn: ({ targetId, input }: SaveVariables) =>
       targetId === null ? createAsset(input) : updateAsset(targetId, input),
     onSuccess: (_data, variables) => {
-      invalidateLists();
       // VW-15: only reset form if still editing the same asset.
       if (variables.targetId === editingIdRef.current) {
         setForm(EMPTY_FORM);
         changeEditingId(null);
       }
       setFormError(null);
+      // Returned so formBusy stays true until the refetch lands.
+      return invalidateLists();
     },
     onError: (err) => setFormError(errorMessage(err)),
   });
@@ -163,12 +166,13 @@ export function WatchlistView({
   const deleteMutation = useMutation({
     mutationFn: (id: number) => deleteAsset(id),
     onSuccess: (_data, deletedId) => {
-      invalidateLists();
       setConfirmDeleteId(null);
       if (editingIdRef.current === deletedId) {
         setForm(EMPTY_FORM);
         changeEditingId(null);
       }
+      // Returned so formBusy stays true until the refetch lands.
+      return invalidateLists();
     },
     onError: (err) => {
       setConfirmDeleteId(null);
@@ -344,38 +348,24 @@ export function WatchlistView({
                               {formatDate(asset.created_at)}
                             </td>
                             <td className="whitespace-nowrap py-3.5 pr-4 text-right">
-                              {isConfirming ? (
-                                <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex items-center gap-1.5">
+                                {isConfirming && (
                                   <span className="mr-1 text-xs font-medium text-danger">
                                     Remove?
                                   </span>
-                                  <AssetRowActions
-                                    asset={asset}
-                                    formBusy={formBusy}
-                                    confirming
-                                    deletePending={deleteMutation.isPending}
-                                    onView={() => onViewAsset(asset)}
-                                    onEdit={() => beginEdit(asset)}
-                                    onRequestDelete={() => setConfirmDeleteId(asset.id)}
-                                    onConfirmDelete={() => confirmDelete(asset)}
-                                    onCancelDelete={() => setConfirmDeleteId(null)}
-                                  />
-                                </div>
-                              ) : (
-                                <div className="inline-flex items-center gap-1.5">
-                                  <AssetRowActions
-                                    asset={asset}
-                                    formBusy={formBusy}
-                                    confirming={false}
-                                    deletePending={deleteMutation.isPending}
-                                    onView={() => onViewAsset(asset)}
-                                    onEdit={() => beginEdit(asset)}
-                                    onRequestDelete={() => setConfirmDeleteId(asset.id)}
-                                    onConfirmDelete={() => confirmDelete(asset)}
-                                    onCancelDelete={() => setConfirmDeleteId(null)}
-                                  />
-                                </div>
-                              )}
+                                )}
+                                <AssetRowActions
+                                  asset={asset}
+                                  formBusy={formBusy}
+                                  confirming={isConfirming}
+                                  deletePending={deleteMutation.isPending}
+                                  onView={() => onViewAsset(asset)}
+                                  onEdit={() => beginEdit(asset)}
+                                  onRequestDelete={() => setConfirmDeleteId(asset.id)}
+                                  onConfirmDelete={() => confirmDelete(asset)}
+                                  onCancelDelete={() => setConfirmDeleteId(null)}
+                                />
+                              </div>
                             </td>
                           </tr>
                         );
@@ -423,31 +413,23 @@ export function WatchlistView({
                           </p>
                         )}
 
-                        {isConfirming ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-border bg-surface p-2.5">
+                        <div
+                          className={
+                            isConfirming
+                              ? "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger-border bg-surface p-2.5"
+                              : ""
+                          }
+                        >
+                          {isConfirming && (
                             <span className="text-xs font-medium text-danger">
                               Remove asset and its matches?
                             </span>
-                            <div className="flex gap-1.5">
-                              <AssetRowActions
-                                asset={asset}
-                                formBusy={formBusy}
-                                confirming
-                                deletePending={deleteMutation.isPending}
-                                onView={() => onViewAsset(asset)}
-                                onEdit={() => beginEdit(asset)}
-                                onRequestDelete={() => setConfirmDeleteId(asset.id)}
-                                onConfirmDelete={() => confirmDelete(asset)}
-                                onCancelDelete={() => setConfirmDeleteId(null)}
-                              />
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
+                          )}
+                          <div className={isConfirming ? "flex gap-1.5" : "flex flex-wrap gap-1.5"}>
                             <AssetRowActions
                               asset={asset}
                               formBusy={formBusy}
-                              confirming={false}
+                              confirming={isConfirming}
                               deletePending={deleteMutation.isPending}
                               onView={() => onViewAsset(asset)}
                               onEdit={() => beginEdit(asset)}
@@ -456,7 +438,7 @@ export function WatchlistView({
                               onCancelDelete={() => setConfirmDeleteId(null)}
                             />
                           </div>
-                        )}
+                        </div>
                       </article>
                     );
                   })}

@@ -38,11 +38,21 @@ function usePatchMatchStatus() {
 
   const mutation = useMutation({
     mutationFn: ({ id, status }: PatchVariables) => patchMatchStatus(id, status),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["matches"] });
-    },
+    // Returned so the mutation (and thus every row's pending state)
+    // stays pending until the refreshed matches have landed.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["matches"] }),
     onError: (err, variables) => {
       setErrorsById((prev) => ({ ...prev, [variables.id]: errorMessage(err) }));
+    },
+    // On the hook itself, NOT in mutate(): per-call mutateOptions are
+    // overwritten when another row is clicked concurrently, which
+    // used to strand the first row in pendingIds forever.
+    onSettled: (_data, _err, variables) => {
+      setPendingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(variables.id);
+        return next;
+      });
     },
   });
 
@@ -53,18 +63,7 @@ function usePatchMatchStatus() {
       return next;
     });
     setPendingIds((prev) => new Set(prev).add(id));
-    mutation.mutate(
-      { id, status },
-      {
-        onSettled: (_data, _err, variables) => {
-          setPendingIds((prev) => {
-            const next = new Set(prev);
-            next.delete(variables.id);
-            return next;
-          });
-        },
-      },
-    );
+    mutation.mutate({ id, status });
   }
 
   return {
@@ -364,7 +363,7 @@ export function MatchTable({
               </th>
               <th
                 scope="col"
-                className="sticky right-0 bg-subtle/95 py-3 pl-3 pr-4 text-right"
+                className="sticky right-0 bg-subtle py-3 pl-3 pr-4 text-right"
               >
                 Actions
               </th>
@@ -393,7 +392,9 @@ export function MatchTable({
                         {match.vulnerability.in_kev && <KevPill />}
                         <AliasChips aliases={match.vulnerability.aliases} />
                       </div>
-                      <p className="mt-1.5 line-clamp-2 pl-5 text-[13px] leading-relaxed text-muted">
+                      <p
+                        className={`mt-1.5 pl-5 text-[13px] leading-relaxed text-muted ${!isExpanded ? "line-clamp-2" : ""}`}
+                      >
                         <SummaryText text={match.vulnerability.summary} />
                       </p>
                     </td>
@@ -463,7 +464,7 @@ export function MatchTable({
                     </tr>
                   )}
 
-                  {rowError !== undefined && (
+                  {rowError !== undefined && match.status !== "fixed" && (
                     <tr>
                       <td
                         colSpan={columnCount}
@@ -569,7 +570,7 @@ export function MatchTable({
                 </div>
               )}
 
-              {rowError !== undefined && (
+              {rowError !== undefined && match.status !== "fixed" && (
                 <p
                   role="alert"
                   className="rounded-md border border-danger-border bg-danger-bg px-3 py-1.5 text-xs font-medium text-danger"

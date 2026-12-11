@@ -256,17 +256,21 @@ export function DashboardView({
         />
       )}
 
-      {matches !== undefined && (
+      {!matchesQuery.isError && matches !== undefined && (
         <TelemetryStrip
           matches={matches}
           contextLabel={
-            filter === "active"
-              ? "Active exposures"
-              : filter === "all"
-                ? "All matches"
-                : filter === "fixed"
-                  ? "Fixed matches"
-                  : "Ignored matches"
+            // Placeholder data is the PREVIOUS filter's rows — don't
+            // label its counts with the new filter's name.
+            matchesQuery.isPlaceholderData
+              ? "Updating matches"
+              : filter === "active"
+                ? "Active exposures"
+                : filter === "all"
+                  ? "All matches"
+                  : filter === "fixed"
+                    ? "Fixed matches"
+                    : "Ignored matches"
           }
         />
       )}
@@ -333,7 +337,7 @@ export function DashboardView({
             />
           </div>
 
-          {matches !== undefined && visibleMatches !== undefined && (
+          {!matchesQuery.isError && matches !== undefined && visibleMatches !== undefined && (
             <span className="whitespace-nowrap text-xs tabular-nums text-muted">
               {searchQuery.trim()
                 ? `${visibleMatches.length} of ${matches.length}`
@@ -373,7 +377,14 @@ export function DashboardView({
         !matchesQuery.isError &&
         matches !== undefined &&
         visibleMatches !== undefined &&
-        (matches.length === 0 ? (
+        (matches.length === 0 && matchesQuery.isPlaceholderData ? (
+          <div
+            className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-12 text-center opacity-60 transition-opacity"
+            aria-live="polite"
+          >
+            <p className="text-sm font-medium text-muted">Updating matches…</p>
+          </div>
+        ) : matches.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-lg border border-border bg-surface px-6 py-12 text-center">
             <ShieldCheckIcon />
             <h3 className="mt-3 text-sm font-semibold text-ink">
@@ -418,7 +429,15 @@ export function DashboardView({
             </button>
           </div>
         ) : (
-          <MatchTable matches={visibleMatches} />
+          <div
+            className={
+              matchesQuery.isPlaceholderData
+                ? "opacity-60 transition-opacity"
+                : "transition-opacity"
+            }
+          >
+            <MatchTable matches={visibleMatches} />
+          </div>
         ))}
     </section>
   );

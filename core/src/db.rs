@@ -61,7 +61,7 @@ struct MatchRow {
 /// Stored enum strings come from our own writes, so a parse failure
 /// means the DB holds a value no current code wrote — report it as a
 /// Database error (like `row_to_asset`), never a bare panic.
-fn stored<T>(value: &str, what: &str) -> Result<T, AppError>
+pub(crate) fn stored<T>(value: &str, what: &str) -> Result<T, AppError>
 where
     T: FromStr,
     <T as FromStr>::Err: std::fmt::Display,
@@ -93,8 +93,7 @@ fn split_fixed_versions(joined: &str) -> Vec<String> {
 }
 
 fn row_to_asset(row: AssetRow) -> Result<Asset, AppError> {
-    let ecosystem = Ecosystem::from_str(&row.ecosystem)
-        .map_err(|e| AppError::Database(format!("stored ecosystem value is invalid: {e}")))?;
+    let ecosystem: Ecosystem = stored(&row.ecosystem, "ecosystem")?;
     Ok(Asset {
         id: row.id,
         name: row.name,
@@ -727,9 +726,10 @@ pub async fn list_matches(
     Ok(details)
 }
 
-/// Fetch one match by id; unknown id -> NotFound. The PATCH handler
-/// reads the current status through this so it can refuse transitions
-/// the API must not allow (VW-05: out of `fixed`).
+/// Fetch one match by id; unknown id -> NotFound. Called by
+/// `update_match_status` after its guarded UPDATE affects zero rows,
+/// to tell a missing match (NotFound propagates) from a `fixed` one
+/// (the atomic refusal the UPDATE itself enforces — VW-05).
 pub async fn get_match(pool: &SqlitePool, match_id: i64) -> Result<Match, AppError> {
     let row = sqlx::query_as::<_, MatchRow>(
         "SELECT id, asset_id, vuln_id, status, priority, first_seen

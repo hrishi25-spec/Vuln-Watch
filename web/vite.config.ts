@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -11,10 +11,13 @@ import tailwindcss from "@tailwindcss/vite";
  * What it does, directive by directive: this app only ever loads its
  * own JS/CSS and calls this origin's /api, so every fetch category is
  * locked to 'self'. The only `data:` allowance left is img-src, solely
- * for the inline SVG favicon in index.html; fonts are system fonts and
- * the production app uses no websockets (HMR is dev-only, where this
- * CSP is absent), so font-src has no `data:` and connect-src has no
- * `ws:`/`wss:`. A future feature needing an external origin should add
+ * for the inline SVG favicon in index.html; fonts are the self-hosted
+ * @fontsource-variable/inter and @fontsource-variable/jetbrains-mono
+ * .woff2 files (bundled same-origin, latin/latin-ext subsets — see
+ * index.css for why the tiny cyrillic subset is not inlined as a
+ * data: URI) and the production app uses no websockets (HMR is
+ * dev-only, where this CSP is absent), so font-src has no `data:` and
+ * connect-src has no `ws:`/`wss:`. A future feature needing an external origin should add
  * exactly that origin to the one directive it needs — never
  * 'unsafe-inline' for scripts (that would let injected markup run
  * code; we render all API text as plain text, no raw HTML anywhere).
@@ -78,5 +81,12 @@ export default defineConfig({
   preview: {
     port: 4173,
     proxy: apiProxy,
+  },
+  // Vitest (tests only; the `test` key is ignored by vite build/dev).
+  // The CSP plugin above is build-only and stays untouched.
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test-setup.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
   },
 });

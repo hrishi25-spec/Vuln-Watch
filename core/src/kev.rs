@@ -225,12 +225,12 @@ mod tests {
     /// networking only: the point is exercising the real reqwest
     /// chunk stream `read_body_capped` consumes, without async-net
     /// dev-dependencies.
-    fn serve_chunked_once(chunks: &[&[u8]]) -> String {
+    fn serve_chunked_once(chunks: &[&[u8]]) -> (String, std::thread::JoinHandle<()>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock server");
         let addr = listener.local_addr().expect("mock server addr");
         let pieces: Vec<Vec<u8>> = chunks.iter().map(|c| c.to_vec()).collect();
-        std::thread::spawn(move || {
+        let handle = std::thread::spawn(move || {
             if let Ok((mut stream, _)) = listener.accept() {
                 let mut buf = [0u8; 2048];
                 let _ = stream.read(&mut buf);
@@ -247,7 +247,7 @@ mod tests {
                 let _ = stream.flush();
             }
         });
-        format!("http://{addr}/feed.json")
+        (format!("http://{addr}/feed.json"), handle)
     }
 
     #[tokio::test]
@@ -255,21 +255,31 @@ mod tests {
         // R-06d/F-14: "hello" fits a 8-byte cap; the next chunk crosses
         // it — the read must abort with a Network size-limit error,
         // not return a truncated body.
-        // Plain client (not http_client(), which is https-only): the
-        // cap logic under test is scheme-independent.
-        let client = reqwest::Client::new();
-        let url = serve_chunked_once(&[b"hello", b"world"]);
+        // Plain no-proxy client (not http_client(), which is
+        // https-only): the cap logic under test is scheme-independent,
+        // and no_proxy keeps HTTP(S)_PROXY environments from routing
+        // the loopback mock through a proxy (whose 403 body would
+        // otherwise trip/false-pass the cap).
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("no-proxy test client");
+        let (url, server) = serve_chunked_once(&[b"hello", b"world"]);
         let response = client.get(&url).send().await.expect("mock response");
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
         let err = read_body_capped(response, 8).await.unwrap_err();
+        server.join().expect("mock server thread");
         assert!(
             matches!(&err, AppError::Network(msg) if msg.contains("exceeded size limit")),
             "got: {err:?}"
         );
 
         // Under the cap, the decoded chunks come back whole.
-        let url = serve_chunked_once(&[b"hello", b"world"]);
+        let (url, server) = serve_chunked_once(&[b"hello", b"world"]);
         let response = client.get(&url).send().await.expect("mock response 2");
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
         let body = read_body_capped(response, 64).await.expect("under cap");
+        server.join().expect("mock server thread");
         assert_eq!(body, b"helloworld");
     }
 

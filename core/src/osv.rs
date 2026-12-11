@@ -261,16 +261,22 @@ fn record_to_vulnerability(
         return None;
     }
     // `?` on Option: no usable id -> early-return None from this fn.
-    let id = record.id.filter(|id| !id.is_empty())?;
+    // A whitespace-only id is no id (trim before the emptiness check,
+    // and store the trimmed form).
+    let id = record
+        .id
+        .filter(|id| !id.trim().is_empty())
+        .map(|id| id.trim().to_string())?;
     // Summary fallback chain, then cap. `.filter` on Option keeps the
     // value only if it passes the test — an empty/whitespace summary
-    // falls through to details instead of becoming "".
+    // falls through to details instead of becoming "", and a
+    // whitespace-only details falls through to "" the same way.
     let summary = record
         .summary
         .filter(|s| !s.trim().is_empty())
-        .or(record.details)
+        .or_else(|| record.details.filter(|d| !d.trim().is_empty()))
         .unwrap_or_default();
-    let summary: String = summary.chars().take(MAX_SUMMARY_LEN).collect();
+    let summary: String = summary.trim().chars().take(MAX_SUMMARY_LEN).collect();
 
     // Option A: label from database_specific.severity (may be null or
     // the whole object absent) ...
@@ -324,13 +330,16 @@ fn record_to_vulnerability(
         }
     }
 
-    // VW-06 normalization: drop empty/whitespace-only aliases (they would
-    // spuriously group unrelated records sharing "") and the record's own
-    // id (already the primary key, not an alias).
+    // VW-06 normalization: trim aliases and drop empty/whitespace-only entries
+    // (which would spuriously group unrelated records sharing "") as well as
+    // the record's own id (already the primary key, not an alias).
     let mut aliases: Vec<String> = record
         .aliases
         .into_iter()
-        .filter(|a| !a.trim().is_empty() && a != &id)
+        .filter_map(|a| {
+            let trimmed = a.trim();
+            (!trimmed.is_empty() && trimmed != id).then(|| trimmed.to_owned())
+        })
         .collect();
     aliases.sort();
     aliases.dedup();
@@ -484,6 +493,23 @@ mod tests {
             let err = parse_osv_response(bad, "serde", Ecosystem::CratesIo).unwrap_err();
             assert!(matches!(err, AppError::Parse(_)), "input {bad:?}: {err:?}");
         }
+    }
+
+    #[test]
+    fn whitespace_only_id_is_skipped_and_counted() {
+        // A whitespace-only id is no id: the record is dropped and
+        // counted in `skipped`, never stored under "   ".
+        let json = br#"{"vulns": [
+            {"id": "   ", "summary": "no usable id"},
+            {"id": "GHSA-ok", "details": "   ", "aliases": ["   ", "  GHSA-ok  ", "  CVE-2026-1  "]}
+        ]}"#;
+        let page = parse_osv_response(json, "serde", Ecosystem::CratesIo).expect("parses");
+        assert_eq!(page.vulnerabilities.len(), 1);
+        assert_eq!(page.skipped, 1);
+        assert_eq!(page.vulnerabilities[0].id, "GHSA-ok");
+        // Whitespace-only details fall through the summary chain to "".
+        assert_eq!(page.vulnerabilities[0].summary, "");
+        assert_eq!(page.vulnerabilities[0].aliases, vec!["CVE-2026-1"]);
     }
 
     #[test]

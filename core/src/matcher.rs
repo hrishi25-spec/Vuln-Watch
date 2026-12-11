@@ -20,7 +20,6 @@
 //! is chosen deterministically.
 
 use std::collections::BTreeSet;
-use std::str::FromStr;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -413,10 +412,12 @@ async fn apply_scan_results_checked(
 
     // Write groups in representative order, so even the ORDER of row
     // creation (hence match ids on a first sync) is independent of
-    // OSV's result ordering. `sort_by_cached_key` computes each key
-    // once; the key borrows from `vulns`, which outlives the sort.
-    groups.sort_by_cached_key(|g| {
-        representative_id(g, vulns, &active_match_vuln_ids, &existing_match_vuln_ids).to_string()
+    // OSV's result ordering. The key is a borrowed &str, so comparing
+    // representatives directly needs no temporary Strings.
+    groups.sort_by(|a, b| {
+        representative_id(a, vulns, &active_match_vuln_ids, &existing_match_vuln_ids).cmp(
+            representative_id(b, vulns, &active_match_vuln_ids, &existing_match_vuln_ids),
+        )
     });
     let mut outcome = ApplyOutcome::default();
 
@@ -515,11 +516,10 @@ async fn apply_scan_results_checked(
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(db_err)?;
-        let prior = prior_status
+        let prior: Option<MatchStatus> = prior_status
             .as_deref()
-            .map(MatchStatus::from_str)
-            .transpose()
-            .map_err(|e| AppError::Database(format!("stored match status is invalid: {e}")))?;
+            .map(|value| db::stored(value, "match status"))
+            .transpose()?;
         if matches!(prior, None | Some(MatchStatus::Fixed)) {
             outcome.new_matches += 1;
         }
@@ -589,8 +589,7 @@ async fn apply_scan_results_checked(
         if surviving.contains(existing_match.vuln_id.as_str()) {
             continue;
         }
-        let status = MatchStatus::from_str(&existing_match.status)
-            .map_err(|e| AppError::Database(format!("stored match status is invalid: {e}")))?;
+        let status: MatchStatus = db::stored(&existing_match.status, "match status")?;
         // Ignored is a deliberate user decision: never auto-fixed.
         // Fixed already: nothing to do (and not counted as newly).
         if !matches!(status, MatchStatus::New | MatchStatus::Acknowledged) {

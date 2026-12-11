@@ -289,9 +289,11 @@ pub struct Match {
 }
 
 /// One match joined with its asset and vulnerability — the shape the
-/// dashboard (Step 8) renders. `db::list_matches` builds these with a
-/// single JOIN instead of one query per row (the N+1 pattern), so a
-/// page of alerts costs one round-trip however long it is. The flat
+/// dashboard (Step 8) renders. `db::list_matches` builds these with
+/// JOINs and no per-row queries (the N+1 pattern): the match/asset/
+/// vulnerability fields come from one joined query, aliases from one
+/// bulk query, both inside a single read transaction so a page of
+/// alerts is one consistent snapshot however long it is. The flat
 /// fields mirror `Match` (kept for the match's own id/status/priority)
 /// and the nested structs carry everything a row needs for display.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
