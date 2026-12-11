@@ -220,6 +220,59 @@ mod tests {
         assert!(matches!(err, AppError::Parse(_)), "got: {err:?}");
     }
 
+    /// Spawn a one-shot HTTP server on a std thread that answers with
+    /// the given chunked body pieces, and return its base URL. Std
+    /// networking only: the point is exercising the real reqwest
+    /// chunk stream `read_body_capped` consumes, without async-net
+    /// dev-dependencies.
+    fn serve_chunked_once(chunks: &[&[u8]]) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+        let addr = listener.local_addr().expect("mock server addr");
+        let pieces: Vec<Vec<u8>> = chunks.iter().map(|c| c.to_vec()).collect();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let mut resp =
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/json\r\n\r\n"
+                        .to_vec();
+                for piece in &pieces {
+                    resp.extend_from_slice(format!("{:x}\r\n", piece.len()).as_bytes());
+                    resp.extend_from_slice(piece);
+                    resp.extend_from_slice(b"\r\n");
+                }
+                resp.extend_from_slice(b"0\r\n\r\n");
+                let _ = stream.write_all(&resp);
+                let _ = stream.flush();
+            }
+        });
+        format!("http://{addr}/feed.json")
+    }
+
+    #[tokio::test]
+    async fn read_body_capped_aborts_over_limit_mid_stream() {
+        // R-06d/F-14: "hello" fits a 8-byte cap; the next chunk crosses
+        // it — the read must abort with a Network size-limit error,
+        // not return a truncated body.
+        // Plain client (not http_client(), which is https-only): the
+        // cap logic under test is scheme-independent.
+        let client = reqwest::Client::new();
+        let url = serve_chunked_once(&[b"hello", b"world"]);
+        let response = client.get(&url).send().await.expect("mock response");
+        let err = read_body_capped(response, 8).await.unwrap_err();
+        assert!(
+            matches!(&err, AppError::Network(msg) if msg.contains("exceeded size limit")),
+            "got: {err:?}"
+        );
+
+        // Under the cap, the decoded chunks come back whole.
+        let url = serve_chunked_once(&[b"hello", b"world"]);
+        let response = client.get(&url).send().await.expect("mock response 2");
+        let body = read_body_capped(response, 64).await.expect("under cap");
+        assert_eq!(body, b"helloworld");
+    }
+
     #[test]
     fn entry_without_cve_id_is_skipped_not_fatal() {
         let json = br#"{"vulnerabilities": [ {}, {"cveID": "CVE-2024-3400"} ]}"#;

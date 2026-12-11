@@ -306,6 +306,16 @@ pub struct ApplyOutcome {
     pub newly_fixed: usize,
 }
 
+/// R-03: whether an apply actually landed. `sync_all`'s bookkeeping
+/// (`record_scan_outcome`) counts an asset as synced only on
+/// `Applied` — a mid-sync deleted/edited asset reports `Skipped`
+/// and must not inflate any counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApplyStatus {
+    Applied(ApplyOutcome),
+    Skipped,
+}
+
 /// Fold one asset's OSV results into the DB, in ONE transaction:
 /// either the asset's vulnerabilities + matches all land, or (on any
 /// error) none of them do — dropping `tx` without commit rolls back.
@@ -339,6 +349,17 @@ pub async fn apply_scan_results(
     asset: &Asset,
     vulns: &[Vulnerability],
 ) -> Result<ApplyOutcome, AppError> {
+    match apply_scan_results_checked(pool, asset, vulns).await? {
+        ApplyStatus::Applied(outcome) => Ok(outcome),
+        ApplyStatus::Skipped => Ok(ApplyOutcome::default()),
+    }
+}
+
+async fn apply_scan_results_checked(
+    pool: &SqlitePool,
+    asset: &Asset,
+    vulns: &[Vulnerability],
+) -> Result<ApplyStatus, AppError> {
     let db_err = |e: sqlx::Error| AppError::Database(e.to_string());
 
     // Grouping/merging is pure computation on borrowed records — do
@@ -348,17 +369,22 @@ pub async fn apply_scan_results(
 
     let mut tx = pool.begin().await.map_err(db_err)?;
 
-    // F-05: the asset may have been deleted after sync_all snapshotted
-    // it. Applying results for a missing asset would fail the FK on
-    // the first match insert and be reported as a failed asset; a
-    // deleted asset is simply skipped, cleanly.
-    let asset_exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM assets WHERE id = ?")
-        .bind(asset.id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_err)?;
-    if asset_exists.is_none() {
-        return Ok(ApplyOutcome::default());
+    // R-03: verify existence AND identical scan coordinates inside
+    // the transaction. A mid-sync DELETE or coordinate/version PUT
+    // must neither trigger an FK error nor attach the previous
+    // package's matches to the edited asset. A notes-only edit
+    // intentionally still applies (name/ecosystem/version match).
+    let current: Option<(String, String, String)> =
+        sqlx::query_as("SELECT name, ecosystem, version FROM assets WHERE id = ?")
+            .bind(asset.id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)?;
+    let Some((db_name, db_eco, db_version)) = current else {
+        return Ok(ApplyStatus::Skipped);
+    };
+    if db_name != asset.name || db_eco != asset.ecosystem.as_str() || db_version != asset.version {
+        return Ok(ApplyStatus::Skipped);
     }
 
     // VW-02 sticky lookup: once per asset per sync, on this
@@ -448,22 +474,21 @@ pub async fn apply_scan_results(
         }
         // CVSS fallback: smallest-id member carrying a vector wins,
         // and only fills a representative that has none (SQL guard).
-        let merged_cvss: Option<String> = {
-            let mut member_ids: Vec<&str> = group
-                .member_indices
-                .iter()
-                .map(|&i| vulns[i].id.as_str())
-                .collect();
-            member_ids.sort_unstable();
-            member_ids.iter().find_map(|id| {
-                vulns
-                    .iter()
-                    .find(|v| v.id == *id)
-                    .and_then(|v| v.cvss_vector.as_deref())
+        // R-04: one pass over the group's own indices — smallest
+        // member id (then index, for duplicate ids) carrying a
+        // non-empty vector wins. No allocation, no scan of `vulns`.
+        let merged_cvss: Option<String> = group
+            .member_indices
+            .iter()
+            .filter_map(|&idx| {
+                let v = &vulns[idx];
+                v.cvss_vector
+                    .as_deref()
                     .filter(|s| !s.is_empty())
+                    .map(|s| (v.id.as_str(), idx, s))
             })
-        }
-        .map(str::to_string);
+            .min_by_key(|&(id, idx, _)| (id, idx))
+            .map(|(_, _, s)| s.to_string());
         if let Some(cvss) = merged_cvss {
             sqlx::query(
                 "UPDATE vulnerabilities SET cvss_vector = ?
@@ -583,7 +608,7 @@ pub async fn apply_scan_results(
     }
 
     tx.commit().await.map_err(db_err)?;
-    Ok(outcome)
+    Ok(ApplyStatus::Applied(outcome))
 }
 
 // ---------------------------------------------------------------------
@@ -677,17 +702,36 @@ pub async fn sync_all(pool: &SqlitePool, client: &reqwest::Client) -> SyncReport
         }
     };
 
-    // `for (index, asset) in assets.iter().enumerate()` BORROWS each
-    // asset: `assets` keeps owning the Vec for the whole loop, and each
-    // iteration hands `&asset.name`, `asset.ecosystem` (Copy) and
-    // `&asset` onward without cloning anything.
-    for (index, asset) in assets.iter().enumerate() {
+    // R-03: re-read each snapshotted asset just before its turn, so a
+    // mid-sync DELETE skips the OSV query entirely and a mid-sync PUT
+    // is queried with the NEW coordinates (the checked apply below
+    // catches edits that land during the HTTP call itself).
+    let mut need_delay = false;
+    for asset in &assets {
+        let current = match db::get_asset(pool, asset.id).await {
+            Ok(current) => current,
+            Err(AppError::NotFound(_)) => continue,
+            Err(e) => {
+                tracing::error!(error = %e, asset_id = asset.id, "re-reading asset mid-sync failed");
+                report.assets_failed += 1;
+                report.errors.push(format!(
+                    "asset {} ({} {} {}): reading current asset failed, matches left untouched",
+                    asset.id,
+                    asset.name,
+                    asset.ecosystem.as_str(),
+                    asset.version
+                ));
+                continue;
+            }
+        };
+
         // Polite pause BETWEEN queries only: sleeping before the first
-        // asset would just delay the sync, and after the last wastes
+        // query would just delay the sync, and after the last wastes
         // 200ms before the report returns.
-        if index > 0 {
+        if need_delay {
             tokio::time::sleep(SYNC_DELAY).await;
         }
+        need_delay = true;
 
         // The network call is ALL that happens inline here: its
         // Result (success OR failure) is handed to
@@ -695,8 +739,9 @@ pub async fn sync_all(pool: &SqlitePool, client: &reqwest::Client) -> SyncReport
         // `&mut report` is reborrowed for this one call and released
         // when it returns, so the next asset can take it again.
         let outcome =
-            osv::query_osv_counted(client, &asset.name, asset.ecosystem, &asset.version).await;
-        record_scan_outcome(pool, asset, outcome, &mut report).await;
+            osv::query_osv_counted(client, &current.name, current.ecosystem, &current.version)
+                .await;
+        record_scan_outcome(pool, &current, outcome, &mut report).await;
     }
 
     // Drop advisories no match references any more (e.g. after an asset
@@ -751,13 +796,17 @@ async fn record_scan_outcome(
         }
     };
 
-    report.skipped_records += query.skipped_records;
-    match apply_scan_results(pool, asset, &query.vulnerabilities).await {
-        Ok(outcome) => {
+    // R-03: counters move ONLY on Applied — a Skipped apply (asset
+    // deleted/edited mid-sync) is neither ok nor failed and adds no
+    // skipped-records from a query whose results were discarded.
+    match apply_scan_results_checked(pool, asset, &query.vulnerabilities).await {
+        Ok(ApplyStatus::Applied(outcome)) => {
+            report.skipped_records += query.skipped_records;
             report.assets_ok += 1;
             report.new_matches += outcome.new_matches;
             report.newly_fixed += outcome.newly_fixed;
         }
+        Ok(ApplyStatus::Skipped) => {}
         Err(e) => {
             tracing::error!(error = %e, asset_id = asset.id, asset_name = %asset.name, "applying OSV results failed");
             report.assets_failed += 1;
@@ -1559,8 +1608,8 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn active_sticky_match_beats_fixed_sticky_match() {
+    #[test]
+    fn active_sticky_match_beats_fixed_sticky_match() {
         // F-06: a fixed GHSA row must not win the representative over
         // an acknowledged PYSEC row when a bridge record merges them.
         let records = vec![
@@ -1598,6 +1647,143 @@ mod tests {
             .expect("apply for deleted asset must not error");
         assert_eq!(outcome, ApplyOutcome::default());
         assert!(matches_of(&pool, asset.id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn record_outcome_for_deleted_asset_counts_nothing() {
+        // R-03: a skipped apply inflates NO counter — not assets_ok,
+        // not assets_failed, not skipped_records.
+        let pool = test_pool().await;
+        let asset = create(&pool, "requests").await;
+        db::delete_asset(&pool, asset.id).await.expect("delete");
+
+        let mut report = SyncReport::default();
+        let outcome = Ok(osv::OsvQueryResult {
+            vulnerabilities: vec![vuln(
+                "GHSA-aaaa",
+                &["CVE-2026-1111"],
+                Some("HIGH"),
+                &["1.1"],
+            )],
+            skipped_records: 2,
+        });
+        record_scan_outcome(&pool, &asset, outcome, &mut report).await;
+
+        assert_eq!(report.assets_ok, 0, "{report:?}");
+        assert_eq!(report.assets_failed, 0, "{report:?}");
+        assert_eq!(report.skipped_records, 0, "{report:?}");
+        assert_eq!(report.new_matches, 0, "{report:?}");
+        assert_eq!(report.newly_fixed, 0, "{report:?}");
+    }
+
+    #[tokio::test]
+    async fn apply_skips_stale_snapshot_after_coordinate_or_version_edit() {
+        // R-03: results scanned for the OLD coordinates must not land
+        // on the edited asset; a notes-only edit still applies.
+        let pool = test_pool().await;
+        let asset = create(&pool, "lodash").await; // PyPI 1.0.0 (test helper)
+        let v = vuln("GHSA-aaaa", &["CVE-2026-1111"], Some("HIGH"), &["1.1"]);
+
+        // Version bump in the DB after the caller's snapshot.
+        db::update_asset(
+            &pool,
+            asset.id,
+            &NewAsset {
+                name: "lodash".to_string(),
+                ecosystem: Ecosystem::PyPI,
+                version: "1.0.1".to_string(),
+                notes: String::new(),
+            },
+        )
+        .await
+        .expect("version edit");
+        let status = apply_scan_results_checked(&pool, &asset, std::slice::from_ref(&v))
+            .await
+            .expect("checked apply after version edit");
+        assert_eq!(status, ApplyStatus::Skipped);
+        assert!(matches_of(&pool, asset.id).await.is_empty());
+
+        // Coordinate change (name+ecosystem) also skips.
+        db::update_asset(
+            &pool,
+            asset.id,
+            &NewAsset {
+                name: "axios".to_string(),
+                ecosystem: Ecosystem::Npm,
+                version: "1.7.0".to_string(),
+                notes: String::new(),
+            },
+        )
+        .await
+        .expect("coordinate edit");
+        let status = apply_scan_results_checked(&pool, &asset, std::slice::from_ref(&v))
+            .await
+            .expect("checked apply after coordinate edit");
+        assert_eq!(status, ApplyStatus::Skipped);
+        assert!(matches_of(&pool, asset.id).await.is_empty());
+
+        // Notes-only edit: coordinates unchanged, apply proceeds.
+        let asset2 = create(&pool, "requests").await;
+        db::update_asset(
+            &pool,
+            asset2.id,
+            &NewAsset {
+                name: "requests".to_string(),
+                ecosystem: Ecosystem::PyPI,
+                version: "1.0.0".to_string(),
+                notes: "notes only".to_string(),
+            },
+        )
+        .await
+        .expect("notes edit");
+        let status = apply_scan_results_checked(&pool, &asset2, std::slice::from_ref(&v))
+            .await
+            .expect("checked apply after notes edit");
+        assert!(matches!(status, ApplyStatus::Applied(_)), "{status:?}");
+        assert_eq!(matches_of(&pool, asset2.id).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn apply_scan_results_prefers_active_sticky_over_fixed_sticky() {
+        // R-06c (DB-backed F-06): a bridge record merging a Fixed
+        // GHSA row with an Acknowledged PYSEC row keeps PYSEC as the
+        // representative — Acknowledged survives, GHSA stays Fixed.
+        let pool = test_pool().await;
+        let asset = create(&pool, "requests").await;
+        let ghsa = vuln("GHSA-aaaa", &["CVE-2026-1111"], None, &["1.1"]);
+        let pysec = vuln("PYSEC-2026-222", &["CVE-2026-1111"], None, &["1.1"]);
+        let bridge = vuln(
+            "CVE-2026-1111",
+            &["GHSA-aaaa", "PYSEC-2026-222"],
+            None,
+            &["1.1"],
+        );
+
+        apply_scan_results(&pool, &asset, std::slice::from_ref(&ghsa))
+            .await
+            .expect("apply ghsa");
+        apply_scan_results(&pool, &asset, &[])
+            .await
+            .expect("apply empty fixes ghsa");
+        apply_scan_results(&pool, &asset, std::slice::from_ref(&pysec))
+            .await
+            .expect("apply pysec");
+        let pysec_match = by_vuln_id(&matches_of(&pool, asset.id).await, "PYSEC-2026-222").clone();
+        db::update_match_status(&pool, pysec_match.id, MatchStatus::Acknowledged)
+            .await
+            .expect("acknowledge pysec");
+
+        let outcome = apply_scan_results(&pool, &asset, &[ghsa, bridge, pysec])
+            .await
+            .expect("bridge apply");
+        assert_eq!(outcome.new_matches, 0, "{outcome:?}");
+
+        let after = matches_of(&pool, asset.id).await;
+        assert_eq!(
+            by_vuln_id(&after, "PYSEC-2026-222").status,
+            MatchStatus::Acknowledged
+        );
+        assert_eq!(by_vuln_id(&after, "GHSA-aaaa").status, MatchStatus::Fixed);
     }
 
     #[tokio::test]

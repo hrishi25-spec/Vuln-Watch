@@ -282,24 +282,13 @@ fn record_to_vulnerability(
     // ... and the raw CVSS vector for display: prefer a non-empty
     // CVSS_V3, then CVSS_V4, then CVSS_V2, then any non-empty entry
     // (F-11: an empty CVSS_V3 entry must not shadow a usable vector).
-    let cvss_vector = record
-        .severity
+    let cvss_vector = ["CVSS_V3", "CVSS_V4", "CVSS_V2"]
         .iter()
-        .filter(|s| !s.score.is_empty())
-        .find(|s| s.type_ == "CVSS_V3")
-        .or_else(|| {
+        .find_map(|&kind| {
             record
                 .severity
                 .iter()
-                .filter(|s| !s.score.is_empty())
-                .find(|s| s.type_ == "CVSS_V4")
-        })
-        .or_else(|| {
-            record
-                .severity
-                .iter()
-                .filter(|s| !s.score.is_empty())
-                .find(|s| s.type_ == "CVSS_V2")
+                .find(|s| s.type_ == kind && !s.score.is_empty())
         })
         .or_else(|| record.severity.iter().find(|s| !s.score.is_empty()))
         .map(|s| s.score.clone());

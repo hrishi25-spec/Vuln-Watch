@@ -632,6 +632,14 @@ pub async fn list_matches(
         MatchStatusFilter::Only(s) => (Some(s.as_str().to_string()), 0),
         MatchStatusFilter::Active => (None, 1),
     };
+    // R-02: both reads run inside one DEFERRED transaction so they
+    // share a single WAL read snapshot. Without it, a concurrent
+    // status transition (or orphan cleanup) committing between the
+    // two queries could make the alias query's subquery exclude a
+    // vuln whose match row query 1 already returned — silently
+    // yielding `aliases: []` for a row that has aliases.
+    let db_err = |e: sqlx::Error| AppError::Database(e.to_string());
+    let mut tx = pool.begin().await.map_err(db_err)?;
     let rows = sqlx::query_as::<_, MatchDetailRow>(
         "SELECT m.id AS match_id,
                 m.asset_id AS match_asset_id,
@@ -667,9 +675,9 @@ pub async fn list_matches(
     .bind(&status_param)
     .bind(active_only)
     .bind(active_only)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
-    .map_err(|e| AppError::Database(e.to_string()))?;
+    .map_err(db_err)?;
 
     // Aliases live in their own table (one row per alias), so the JOIN
     // above can't carry them without duplicating match rows. F-08: one
@@ -697,13 +705,14 @@ pub async fn list_matches(
         .bind(&status_param)
         .bind(active_only)
         .bind(active_only)
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        .map_err(db_err)?;
         for (vuln_id, alias) in alias_rows {
             alias_map.entry(vuln_id).or_default().push(alias);
         }
     }
+    tx.commit().await.map_err(db_err)?;
 
     let mut details = Vec::with_capacity(rows.len());
     for row in rows {
@@ -1234,6 +1243,96 @@ mod tests {
             .expect("list a2");
         assert_eq!(only_a2.len(), 1);
         assert_eq!(only_a2[0].asset.name, "tokio");
+    }
+
+    #[tokio::test]
+    async fn list_matches_on_pooled_wal_db_never_returns_partial_alias_state() {
+        // R-02 regression: on a pooled, file-backed WAL database, a
+        // concurrent writer flipping status and rewriting the alias
+        // set (each step one committed transaction, so every snapshot
+        // is internally consistent) must never produce a returned row
+        // whose aliases were silently dropped by snapshot skew
+        // between the matches query and the aliases query.
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "vulnwatch-r02-test-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let db_path = dir.join("wal-list.db");
+        let url = format!("sqlite://{}", db_path.display());
+        let pool = connect(&url, 4).await.expect("connect pooled wal db");
+        migrate(&pool).await.expect("migrate");
+
+        let asset = create_asset(&pool, &sample("serde")).await.expect("asset");
+        upsert_vulnerability(
+            &pool,
+            &sample_vuln("GHSA-wal", &["CVE-2026-0001", "GHSA-x"]),
+        )
+        .await
+        .expect("vuln");
+        sqlx::query(
+            "INSERT INTO matches (asset_id, vuln_id, priority, priority_rank)
+             VALUES (?, 'GHSA-wal', 'High', 1)",
+        )
+        .bind(asset.id)
+        .execute(&pool)
+        .await
+        .expect("insert match");
+        let match_id: i64 = sqlx::query_scalar("SELECT id FROM matches WHERE asset_id = ?")
+            .bind(asset.id)
+            .fetch_one(&pool)
+            .await
+            .expect("match id");
+
+        // Writer: flip Active<->Ignored and rewrite aliases atomically
+        // (delete + reinsert in one transaction), 30 rounds.
+        let writer_pool = pool.clone();
+        let writer = tokio::spawn(async move {
+            for round in 0..30 {
+                let status = if round % 2 == 0 {
+                    MatchStatus::Ignored
+                } else {
+                    MatchStatus::New
+                };
+                let _ = update_match_status(&writer_pool, match_id, status).await;
+                if let Ok(mut tx) = writer_pool.begin().await {
+                    let _ = sqlx::query("DELETE FROM vuln_aliases WHERE vuln_id = 'GHSA-wal'")
+                        .execute(&mut *tx)
+                        .await;
+                    for alias in ["CVE-2026-0001", "GHSA-x"] {
+                        let _ = sqlx::query(
+                            "INSERT INTO vuln_aliases (vuln_id, alias) VALUES ('GHSA-wal', ?)",
+                        )
+                        .bind(alias)
+                        .execute(&mut *tx)
+                        .await;
+                    }
+                    let _ = tx.commit().await;
+                }
+            }
+        });
+
+        // Reader: every row list_matches returns (Active view) must
+        // carry the full alias set — never a torn snapshot.
+        for _ in 0..30 {
+            let rows = list_matches(&pool, None, MatchStatusFilter::Active)
+                .await
+                .expect("list matches");
+            for row in &rows {
+                assert_eq!(
+                    row.vulnerability.aliases,
+                    vec!["CVE-2026-0001".to_string(), "GHSA-x".to_string()],
+                    "torn snapshot: row returned without its aliases"
+                );
+            }
+        }
+        let _ = writer.await;
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

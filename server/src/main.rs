@@ -328,6 +328,12 @@ async fn jsonify_error_responses(request: Request, next: Next) -> Response {
 /// (the port feeds the Host allow-list). `main` and the tests both
 /// use this, so tests exercise the exact production stack.
 fn build_router(state: AppState, bind_addr: SocketAddr) -> Router {
+    build_router_with_timeout(state, bind_addr, REQUEST_TIMEOUT)
+}
+
+/// R-06d: `build_router` with an injectable per-route timeout, so the
+/// 408 integration test can use milliseconds instead of waiting 30 s.
+fn build_router_with_timeout(state: AppState, bind_addr: SocketAddr, timeout: Duration) -> Router {
     let allowed_hosts = AllowedHosts(vec![
         format!("127.0.0.1:{}", bind_addr.port()),
         format!("localhost:{}", bind_addr.port()),
@@ -360,7 +366,7 @@ fn build_router(state: AppState, bind_addr: SocketAddr) -> Router {
         )
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
-            REQUEST_TIMEOUT,
+            timeout,
         ));
 
     // Sync sits OUTSIDE the guarded router only so the 30 s timeout layer
@@ -558,25 +564,41 @@ async fn sync(
 /// connections and lets in-flight handlers finish instead of the
 /// process dying mid-request.
 async fn shutdown_signal() {
+    // R-01: no expect() in production code (README contract). A failed
+    // handler registration must neither panic nor resolve the select!
+    // early — that branch just never fires (pending forever).
     let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => tracing::info!("shutdown signal (Ctrl+C) received"),
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to install Ctrl+C handler; ignoring SIGINT");
+                std::future::pending::<()>().await;
+            }
+        }
     };
 
     #[cfg(unix)]
     let terminate = async {
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("failed to install SIGTERM handler")
-            .recv()
-            .await;
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut stream) => {
+                if stream.recv().await.is_some() {
+                    tracing::info!("shutdown signal (SIGTERM) received");
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "failed to install SIGTERM handler; ignoring SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
 
     tokio::select! {
-        _ = ctrl_c => tracing::info!("shutdown signal (Ctrl+C) received"),
-        _ = terminate => tracing::info!("shutdown signal (SIGTERM) received"),
+        () = ctrl_c => {}
+        () = terminate => {}
     }
 }
 
@@ -691,6 +713,24 @@ mod tests {
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
         let router = build_router(state.clone(), "127.0.0.1:3000".parse().expect("bind addr"));
+        (router, state)
+    }
+
+    async fn test_app_with_timeout(timeout: Duration) -> (Router, AppState) {
+        let pool = db::connect("sqlite::memory:", 1)
+            .await
+            .expect("connect test db");
+        db::migrate(&pool).await.expect("run migrations");
+        let state = AppState {
+            pool,
+            client: kev::http_client().expect("http client"),
+            sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+        };
+        let router = build_router_with_timeout(
+            state.clone(),
+            "127.0.0.1:3000".parse().expect("bind addr"),
+            timeout,
+        );
         (router, state)
     }
 
@@ -1120,6 +1160,21 @@ mod tests {
         let req = request("GET", "/api/assets", "", Some("[::1]:3000"), None);
         let (status, body) = send(&app, req).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn request_timeout_is_408_json() {
+        // R-06d: hold the pool's only connection so the handler stalls
+        // past the (test-shrunk) timeout; the TimeoutLayer's empty 408
+        // must come back JSON-wrapped by jsonify_error_responses.
+        let (app, state) = test_app_with_timeout(Duration::from_millis(50)).await;
+        let _held_conn = state.pool.acquire().await.expect("hold only connection");
+
+        let (status, body) = send(&app, json_request("GET", "/api/assets", "")).await;
+        assert_eq!(status, StatusCode::REQUEST_TIMEOUT, "{body}");
+        let value: serde_json::Value = serde_json::from_str(&body).expect("error json");
+        assert_eq!(value["error"], "request timeout", "{body}");
+        assert_no_leak(&body);
     }
 
     #[tokio::test]

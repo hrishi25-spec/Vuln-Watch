@@ -102,7 +102,7 @@ export function ErrorBanner({
           {onDismiss && (
             <button
               type="button"
-              className="rounded-md px-2 py-1 text-xs font-medium text-danger transition-colors hover:bg-danger-bg"
+              className="rounded-md border border-transparent px-2 py-1 text-xs font-medium text-danger transition-colors hover:border-danger-border hover:bg-surface"
               onClick={onDismiss}
             >
               Dismiss

@@ -125,28 +125,43 @@ bootstrap_env() {
     info "No .env found; copied .env.example to .env"
   fi
 
-  local bind_addr
+  local bind_addr bind_host
   bind_addr=$(env_value BIND_ADDR)
   bind_addr=${bind_addr:-127.0.0.1:3000}
-  port=${bind_addr##*:}
-  if [[ ! $port =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
-    die "Could not parse a port from BIND_ADDR='$bind_addr' in .env (expected HOST:PORT)"
+  if [[ $bind_addr != *:* ]]; then
+    die "Could not parse HOST:PORT from BIND_ADDR='$bind_addr' in .env (expected HOST:PORT)"
   fi
-  api_url="http://127.0.0.1:$port/api/assets"
+  bind_host=${bind_addr%:*}
+  port=${bind_addr##*:}
+  if [[ -z $bind_host || ! $port =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
+    die "Could not parse HOST:PORT from BIND_ADDR='$bind_addr' in .env (expected HOST:PORT)"
+  fi
+  # R-05: connect target for curl/Vite — wildcard binds are reached via
+  # loopback; IPv6 hosts stay bracketed for URLs (bash /dev/tcp strips
+  # the brackets in port_in_use).
+  case $bind_host in
+    0.0.0.0) connect_host=127.0.0.1 ;;
+    '[::]'|'::') connect_host='[::1]' ;;
+    *) connect_host=$bind_host ;;
+  esac
+  api_url="http://$connect_host:$port/api/assets"
 
-  # F-13: point the Vite /api proxy at the same port (vite.config.ts
-  # reads VITE_API_TARGET), so a custom BIND_ADDR port works as-is.
-  export VITE_API_TARGET="http://127.0.0.1:$port"
+  # F-13: point the Vite /api proxy at the same host+port
+  # (vite.config.ts reads VITE_API_TARGET), so any BIND_ADDR works.
+  export VITE_API_TARGET="http://$connect_host:$port"
 }
 
 port_in_use() {
   local p=$1
   if command -v ss >/dev/null 2>&1; then
     ss -ltn 2>/dev/null | awk -v port=":$p" 'NR > 1 && $4 ~ port "$" { found = 1 } END { exit !found }'
-  elif curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$p/" 2>/dev/null; then
+  elif curl -s -o /dev/null --max-time 1 "http://${connect_host:-127.0.0.1}:$p/" 2>/dev/null; then
     return 0
   else
-    (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null
+    local tcp_host=${connect_host:-127.0.0.1}
+    tcp_host=${tcp_host#[}
+    tcp_host=${tcp_host%]}
+    (exec 3<>"/dev/tcp/$tcp_host/$p") 2>/dev/null
   fi
 }
 
@@ -189,12 +204,12 @@ start_backend() { # debug|release
   if [[ $profile == release ]]; then
     info "Building backend (release). The first build can take a few minutes..."
     cargo build --release -p vulnwatch-server || die "Backend build failed."
-    info "Starting backend on http://127.0.0.1:$port ..."
+    info "Starting backend on http://$connect_host:$port ..."
     "$target_dir/release/vulnwatch-server" &
   else
     info "Building backend (debug)..."
     cargo build -p vulnwatch-server || die "Backend build failed."
-    info "Starting backend on http://127.0.0.1:$port ..."
+    info "Starting backend on http://$connect_host:$port ..."
     # Quieter default for dev, but never override an explicit RUST_LOG.
     RUST_LOG="${RUST_LOG:-info,vulnwatch_server=debug}" "$target_dir/debug/vulnwatch-server" &
   fi
@@ -234,7 +249,7 @@ start_frontend() { # base_url label cmd...
 
   code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "$url/api/assets" || true)
   [[ $code == 200 ]] ||
-    die "Frontend is up but its /api proxy returned '$code' (expected 200). Check that the backend runs on 127.0.0.1:3000 and matches the proxy in web/vite.config.ts."
+    die "Frontend is up but its /api proxy returned '$code' (expected 200). Check that the backend runs on $VITE_API_TARGET and matches the proxy in web/vite.config.ts."
 }
 
 open_browser() { # url
@@ -273,8 +288,8 @@ main() {
     start_backend debug
     start_frontend "http://localhost:$frontend_port" "Vite dev server" ./node_modules/.bin/vite --strictPort
     open_browser "http://localhost:$frontend_port"
-    printf '\n%sVuln Watch (dev) -> http://localhost:%s   (API: http://127.0.0.1:%s)   Frontend hot-reloads; restart this script after Rust changes. Ctrl+C to stop.%s\n\n' \
-      "$C_OK" "$frontend_port" "$port" "$C_OFF"
+    printf '\n%sVuln Watch (dev) -> http://localhost:%s   (API: http://%s:%s)   Frontend hot-reloads; restart this script after Rust changes. Ctrl+C to stop.%s\n\n' \
+      "$C_OK" "$frontend_port" "$connect_host" "$port" "$C_OFF"
     wait_for_services "Frontend dev server"
   else
     start_backend release
@@ -282,8 +297,8 @@ main() {
     ( cd web && npm run build ) || die "Frontend build failed."
     start_frontend "http://localhost:$frontend_port" "frontend preview" ./node_modules/.bin/vite preview --strictPort
     open_browser "http://localhost:$frontend_port"
-    printf '\n%sVuln Watch is running -> http://localhost:%s   (API: http://127.0.0.1:%s)   Press Ctrl+C to stop.%s\n\n' \
-      "$C_OK" "$frontend_port" "$port" "$C_OFF"
+    printf '\n%sVuln Watch is running -> http://localhost:%s   (API: http://%s:%s)   Press Ctrl+C to stop.%s\n\n' \
+      "$C_OK" "$frontend_port" "$connect_host" "$port" "$C_OFF"
     wait_for_services "Frontend preview"
   fi
 }

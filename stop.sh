@@ -64,7 +64,7 @@ check_ports() { # informational only; never kills
   # F-13: honor a custom BIND_ADDR port from .env when present.
   if [[ -f "$ROOT/.env" ]]; then
     local v
-    v=$(sed -n -E 's/^[[:space:]]*BIND_ADDR[[:space:]]*=[[:space:]]*//p' "$ROOT/.env" | tail -n 1 | tr -d '\r' | tr -d "\"'")
+    v=$(sed -n -E 's/^[[:space:]]*BIND_ADDR[[:space:]]*=[[:space:]]*//p' "$ROOT/.env" | tail -n 1 | tr -d '\r' | sed -E "s/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^'(.*)'\$/\\1/; s/^\"(.*)\"\$/\\1/")
     if [[ $v =~ :([0-9]+)$ ]]; then
       backend_port=${BASH_REMATCH[1]}
     fi
