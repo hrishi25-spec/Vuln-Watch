@@ -143,7 +143,6 @@ function AliasChips({ aliases }: { aliases: string[] }) {
       ))}
       {rest.length > 0 && (
         <span
-          tabIndex={0}
           title={rest.join(", ")}
           aria-label={`+${rest.length} more aliases: ${rest.join(", ")}`}
           className="inline-flex items-center rounded border border-border bg-subtle px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted"
@@ -164,7 +163,6 @@ function FixedVersions({ versions }: { versions: string[] }) {
       {versions.map((version, index) => (
         <span
           key={`${version}-${index}`}
-          tabIndex={0}
           title={version}
           aria-label={`Fixed version: ${version}`}
           className="inline-block whitespace-nowrap rounded border border-success-border bg-success-bg px-1.5 py-0.5 font-mono text-xs font-medium text-success"
@@ -179,7 +177,6 @@ function FixedVersions({ versions }: { versions: string[] }) {
 function KevPill() {
   return (
     <span
-      tabIndex={0}
       className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-danger-border bg-danger-bg px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-danger"
       title="This vulnerability is in CISA's Known Exploited Vulnerabilities catalog"
       aria-label="KEV: this vulnerability is in CISA's Known Exploited Vulnerabilities catalog (actively exploited)"
@@ -343,7 +340,7 @@ export function MatchTable({
       {/* Desktop table (md+) */}
       <div className="hidden overflow-x-auto lg:block">
         <table className="w-full border-collapse text-left text-sm">
-          <thead className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-subtle">
+          <thead>
             <tr className="border-b border-border bg-subtle text-[11px] font-semibold uppercase tracking-wider text-muted">
               <th scope="col" className="py-3 pl-4 pr-4">
                 Advisory

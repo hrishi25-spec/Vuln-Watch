@@ -49,12 +49,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use tower_http::timeout::TimeoutLayer;
 use vulnwatch_core::db::{self, MatchStatusFilter};
 use vulnwatch_core::error::AppError;
 use vulnwatch_core::models::{Asset, Match, MatchDetail, MatchStatus, NewAsset};
-use vulnwatch_core::{kev, matcher};
+// F-11: pool/client types come from core's re-exports (no direct
+// sqlx/reqwest deps here).
+use vulnwatch_core::{kev, matcher, Client, SqlitePool};
 
 /// Request body cap for every route (assets/patches are tiny JSON).
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -131,7 +132,7 @@ fn resolved_db_path(database_url: &str) -> String {
 #[derive(Clone)]
 struct AppState {
     pool: SqlitePool,
-    client: reqwest::Client,
+    client: Client,
     sync_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -254,29 +255,31 @@ async fn require_local_host(
 /// a cross-site simple request cannot send `application/json`
 /// without a CORS preflight, and there is no CORS layer).
 /// GET/DELETE pass through untouched.
+/// True when Content-Type is application/json (parameters allowed).
+/// Shared by the request guard and the error normalizer (F-12).
+fn is_json_content_type(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        })
+}
+
 async fn require_json_content_type(request: Request, next: Next) -> Response {
     if matches!(
         *request.method(),
         Method::POST | Method::PUT | Method::PATCH
-    ) {
-        let is_json = request
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(|v| {
-                v.split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .eq_ignore_ascii_case("application/json")
-            })
-            .unwrap_or(false);
-        if !is_json {
-            return error_response(
-                StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                "Content-Type must be application/json",
-            );
-        }
+    ) && !is_json_content_type(request.headers())
+    {
+        return error_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type must be application/json",
+        );
     }
     next.run(request).await
 }
@@ -298,26 +301,14 @@ async fn jsonify_error_responses(request: Request, next: Next) -> Response {
     if status.is_success() || status.is_redirection() {
         return response;
     }
-    let is_json = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(|v| {
-            v.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case("application/json")
-        })
-        .unwrap_or(false);
-    if is_json {
+    if is_json_content_type(response.headers()) {
         return response;
     }
 
-    let (mut parts, body) = response.into_parts();
-    // Discard the original body entirely — that is the point: no serde
-    // text, field names, or line/column internals reach the client.
-    let _ = axum::body::to_bytes(body, 64 * 1024).await;
+    let (mut parts, _body) = response.into_parts();
+    // The original body is dropped unread with `_body` at scope end —
+    // that is the point: no serde text, field names, or line/column
+    // internals reach the client (F-12: no need to buffer-discard it).
     parts
         .headers
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -340,6 +331,8 @@ fn build_router(state: AppState, bind_addr: SocketAddr) -> Router {
     let allowed_hosts = AllowedHosts(vec![
         format!("127.0.0.1:{}", bind_addr.port()),
         format!("localhost:{}", bind_addr.port()),
+        // F-07: IPv6 loopback browsers send Host: [::1]:<port>.
+        format!("[::1]:{}", bind_addr.port()),
     ]);
 
     // Every route EXCEPT sync: 30 s timeout via a tower-http layer
@@ -452,7 +445,7 @@ fn status_filter(raw: Option<&str>) -> Result<MatchStatusFilter, ApiError> {
             .map(MatchStatusFilter::Only)
             .map_err(|_| {
                 ApiError(AppError::Validation(
-                    "unknown status (expected one of: new, acknowledged, ignored, fixed)"
+                    "unknown status (expected one of: all, new, acknowledged, ignored, fixed)"
                         .to_string(),
                 ))
             }),
@@ -560,6 +553,33 @@ async fn sync(
 // Startup
 // ---------------------------------------------------------------------
 
+/// F-12: resolve when the process gets SIGINT (Ctrl+C) or SIGTERM
+/// (e.g. `stop.sh`, systemd), so `axum::serve` stops accepting new
+/// connections and lets in-flight handlers finish instead of the
+/// process dying mid-request.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler")
+            .recv()
+            .await;
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => tracing::info!("shutdown signal (Ctrl+C) received"),
+        _ = terminate => tracing::info!("shutdown signal (SIGTERM) received"),
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     // Load .env if present (missing file is normal — env vars or
@@ -604,18 +624,24 @@ async fn main() -> ExitCode {
         }
     };
 
+    // F-07: the EFFECTIVE bind address (listener.local_addr resolves
+    // an ephemeral :0 port to the port actually chosen) feeds both
+    // the Host allow-list and the logs — config.bind_addr would
+    // allowlist port 0 and reject every real request.
+    let bind_addr = listener.local_addr().unwrap_or(config.bind_addr);
+
     // A non-loopback bind on an unauthenticated API is a loud
     // warning, not an error — someone may know what they're doing —
     // but it must never be silent.
-    if !config.bind_addr.ip().is_loopback() {
+    if !bind_addr.ip().is_loopback() {
         tracing::warn!(
-            bind = %config.bind_addr,
-            "WARNING: binding a non-loopback address; this API has NO authentication, and its Host allow-list still accepts only 127.0.0.1/localhost, so other machines' browsers get 403"
+            bind = %bind_addr,
+            "WARNING: binding a non-loopback address; this API has NO authentication, and its Host allow-list still accepts only 127.0.0.1/localhost/[::1], so other machines' browsers get 403"
         );
     }
     tracing::info!(
         database = %config.resolved_db_path,
-        bind = %config.bind_addr,
+        bind = %bind_addr,
         "starting Vuln Watch server"
     );
 
@@ -625,9 +651,12 @@ async fn main() -> ExitCode {
             client,
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
         },
-        config.bind_addr,
+        bind_addr,
     );
-    match axum::serve(listener, app).await {
+    match axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "server exited with error");
@@ -1006,6 +1035,11 @@ mod tests {
         );
         let (status, body) = send(&app, json_request("GET", "/api/matches?status=bogus", "")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        // F-10: the message must mention every accepted value, incl. `all`.
+        assert!(
+            body.contains("all, new, acknowledged, ignored, fixed"),
+            "status error should list `all`: {body}"
+        );
         assert_no_leak(&body);
 
         // Simulate sync fixing it (empty successful scan), then the
@@ -1081,6 +1115,11 @@ mod tests {
         let (status, body) = send(&app, req).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert_no_leak(&body);
+
+        // F-07: IPv6 loopback Host is allowed at the right port.
+        let req = request("GET", "/api/assets", "", Some("[::1]:3000"), None);
+        let (status, body) = send(&app, req).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 
     #[tokio::test]

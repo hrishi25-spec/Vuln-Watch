@@ -166,12 +166,14 @@ pub const DUPLICATE_ASSET_MESSAGE: &str =
 /// everything else is a genuine database problem. Callers only ever see
 /// AppError — sqlx types never leak out of this module.
 fn map_write_err(e: sqlx::Error) -> AppError {
-    let msg = e.to_string();
-    if msg.contains("UNIQUE constraint failed") {
-        AppError::Validation(DUPLICATE_ASSET_MESSAGE.to_string())
-    } else {
-        AppError::Database(msg)
+    // Typed check (F-11), not a message match: only a real unique
+    // violation on assets maps to the caller-facing Validation.
+    if e.as_database_error()
+        .is_some_and(|d| d.is_unique_violation())
+    {
+        return AppError::Validation(DUPLICATE_ASSET_MESSAGE.to_string());
     }
+    AppError::Database(e.to_string())
 }
 
 /// Insert an asset (trimmed name/version stored). A duplicate
@@ -225,8 +227,31 @@ pub async fn list_assets(pool: &SqlitePool) -> Result<Vec<Asset>, AppError> {
 
 /// Replace an asset's editable fields. Missing id -> NotFound;
 /// colliding with another asset -> Validation.
+///
+/// F-02: when the package coordinates (`name`/`ecosystem`) change,
+/// the asset's existing matches are deleted in the same transaction —
+/// they describe the old package and must not linger (or be marked
+/// Fixed under the new package) until the next sync. A `version`-only
+/// or notes-only change keeps matches: the next sync then reports
+/// upgraded-away CVEs as newly fixed, which is the useful signal.
 pub async fn update_asset(pool: &SqlitePool, id: i64, input: &NewAsset) -> Result<Asset, AppError> {
     input.validate()?;
+
+    let db_err = |e: sqlx::Error| AppError::Database(e.to_string());
+    let mut tx = pool.begin().await.map_err(db_err)?;
+
+    let prior = sqlx::query_as::<_, AssetRow>(
+        "SELECT id, name, ecosystem, version, notes, created_at
+         FROM assets WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| AppError::NotFound(format!("asset {id} not found")))?;
+
+    let coordinates_changed =
+        prior.name != input.name.trim() || prior.ecosystem != input.ecosystem.as_str();
 
     let row = sqlx::query_as::<_, AssetRow>(
         "UPDATE assets SET name = ?, ecosystem = ?, version = ?, notes = ?
@@ -238,11 +263,20 @@ pub async fn update_asset(pool: &SqlitePool, id: i64, input: &NewAsset) -> Resul
     .bind(input.version.trim())
     .bind(&input.notes)
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(map_write_err)?
     .ok_or_else(|| AppError::NotFound(format!("asset {id} not found")))?;
 
+    if coordinates_changed {
+        sqlx::query("DELETE FROM matches WHERE asset_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+    }
+
+    tx.commit().await.map_err(db_err)?;
     row_to_asset(row)
 }
 
@@ -638,38 +672,46 @@ pub async fn list_matches(
     .map_err(|e| AppError::Database(e.to_string()))?;
 
     // Aliases live in their own table (one row per alias), so the JOIN
-    // above can't carry them without duplicating match rows. Fetch
-    // them per DISTINCT vulnerability instead. The cache is a
-    // HashMap: pure lookup by vuln_id, and its iteration order is
-    // never observed — exactly the job HashMap is for (fast get/insert,
-    // arbitrary order). Contrast the BTreeSet in the matcher, where
-    // sorted order IS the semantics (deterministic representative).
-    let mut alias_cache: HashMap<String, Vec<String>> = HashMap::new();
+    // above can't carry them without duplicating match rows. F-08: one
+    // bulk query for every distinct vuln in the filtered set (same
+    // filter bindings, same predicates), accumulated into a HashMap —
+    // pure lookup by vuln_id, iteration order never observed. This
+    // replaces the old per-vuln query inside the row loop (N+1).
+    let mut alias_map: HashMap<String, Vec<String>> = HashMap::new();
+    if !rows.is_empty() {
+        let alias_rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT va.vuln_id, va.alias
+             FROM vuln_aliases va
+             WHERE va.vuln_id IN (
+                 SELECT DISTINCT m.vuln_id
+                 FROM matches m
+                 WHERE (? IS NULL OR m.asset_id = ?)
+                   AND (? IS NULL OR m.status = ?)
+                   AND (? = 0 OR m.status NOT IN ('fixed', 'ignored'))
+             )
+             ORDER BY va.vuln_id, va.alias",
+        )
+        .bind(asset_id)
+        .bind(asset_id)
+        .bind(&status_param)
+        .bind(&status_param)
+        .bind(active_only)
+        .bind(active_only)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        for (vuln_id, alias) in alias_rows {
+            alias_map.entry(vuln_id).or_default().push(alias);
+        }
+    }
+
     let mut details = Vec::with_capacity(rows.len());
     for row in rows {
-        // Borrowing vs cloning, live in this loop: `get` borrows the
-        // cache immutably, but the miss branch needs `&mut` to insert.
-        // Cloning the (small) Vec on a hit ends the borrow immediately,
-        // so the insert below may proceed. The alternative (holding
-        // the borrow across an `.await`) wouldn't even compile.
-        let aliases = match alias_cache.get(&row.match_vuln_id) {
+        // Clone on a hit: rows sharing a vuln_id (same vuln, several
+        // assets) each need their own Vec in their MatchDetail.
+        let aliases = match alias_map.get(&row.match_vuln_id) {
             Some(cached) => cached.clone(),
-            None => {
-                let fetched: Vec<String> = sqlx::query_scalar(
-                    "SELECT alias FROM vuln_aliases WHERE vuln_id = ? ORDER BY alias",
-                )
-                .bind(&row.match_vuln_id)
-                .fetch_all(pool)
-                .await
-                .map_err(|e| AppError::Database(e.to_string()))?;
-                // The cache stores its OWN copy; the caller gets
-                // `fetched` itself (moved into the detail). One clone
-                // on a miss, one per duplicate row on a hit — both
-                // trivial at this scale, and no row ever aliases
-                // another's Vec.
-                alias_cache.insert(row.match_vuln_id.clone(), fetched.clone());
-                fetched
-            }
+            None => Vec::new(),
         };
         details.push(row_to_match_detail(row, aliases)?);
     }
@@ -790,6 +832,13 @@ mod tests {
             .await
             .expect("create with padded name");
         assert_eq!(created.name, "serde");
+        // F-01: a padded version validates and is stored trimmed.
+        let mut padded = sample("tokio");
+        padded.version = "  1.0.0  ".to_string();
+        let created = create_asset(&pool, &padded)
+            .await
+            .expect("create with padded version");
+        assert_eq!(created.version, "1.0.0");
     }
 
     #[tokio::test]
@@ -854,6 +903,61 @@ mod tests {
 
         let err = update_asset(&pool, 9999, &changed).await.unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)), "got: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn update_notes_or_version_keeps_matches_but_coordinate_change_clears_them() {
+        // F-02: stale matches must not survive a name/ecosystem edit,
+        // but notes-only and version-only edits keep them.
+        let pool = test_pool().await;
+        let created = create_asset(&pool, &sample("serde")).await.expect("create");
+        upsert_vulnerability(&pool, &sample_vuln("CVE-2026-0001", &[]))
+            .await
+            .expect("vuln");
+        sqlx::query(
+            "INSERT INTO matches (asset_id, vuln_id, priority, priority_rank)
+             VALUES (?, ?, 'High', 1)",
+        )
+        .bind(created.id)
+        .bind("CVE-2026-0001")
+        .execute(&pool)
+        .await
+        .expect("insert match");
+
+        // Notes-only edit: match survives.
+        let mut notes_only = sample("serde");
+        notes_only.notes = "still the payments service".to_string();
+        update_asset(&pool, created.id, &notes_only)
+            .await
+            .expect("notes update");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM matches")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(count, 1, "notes-only edit must keep matches");
+
+        // Version-only edit: match survives (next sync counts fixes).
+        let mut version_only = notes_only.clone();
+        version_only.version = "1.0.1".to_string();
+        update_asset(&pool, created.id, &version_only)
+            .await
+            .expect("version update");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM matches")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(count, 1, "version-only edit must keep matches");
+
+        // Name change: stale matches are cleared in the same update.
+        let renamed = sample("tokio");
+        update_asset(&pool, created.id, &renamed)
+            .await
+            .expect("rename update");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM matches")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(count, 0, "coordinate change must clear stale matches");
     }
 
     #[tokio::test]
@@ -1218,9 +1322,7 @@ mod tests {
     #[tokio::test]
     async fn update_match_status_refuses_to_move_a_fixed_match() {
         let pool = test_pool().await;
-        let asset = create_asset(&pool, &sample("serde"))
-            .await
-            .expect("asset");
+        let asset = create_asset(&pool, &sample("serde")).await.expect("asset");
         upsert_vulnerability(&pool, &sample_vuln("GHSA-a", &[]))
             .await
             .expect("vuln");
@@ -1258,9 +1360,7 @@ mod tests {
     #[tokio::test]
     async fn orphan_vulnerabilities_are_deleted_but_matched_ones_kept() {
         let pool = test_pool().await;
-        let asset = create_asset(&pool, &sample("serde"))
-            .await
-            .expect("asset");
+        let asset = create_asset(&pool, &sample("serde")).await.expect("asset");
         upsert_vulnerability(&pool, &sample_vuln("GHSA-keep", &["CVE-KEEP"]))
             .await
             .expect("keep");
@@ -1276,9 +1376,7 @@ mod tests {
         .await
         .expect("insert match");
 
-        let removed = delete_orphan_vulnerabilities(&pool)
-            .await
-            .expect("cleanup");
+        let removed = delete_orphan_vulnerabilities(&pool).await.expect("cleanup");
         assert_eq!(removed, 1);
         assert!(get_vulnerability(&pool, "GHSA-keep")
             .await

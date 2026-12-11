@@ -7,8 +7,9 @@ description = "Thin Axum JSON API over vulnwatch-core."
 
 [dependencies]
 vulnwatch-core = { path = "../core" }
-# Async runtime: multi-threaded executor, TCP listener (serve), timers (sync delay/timeouts).
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time"] }
+# Async runtime: multi-threaded executor, TCP listener (serve), timers (sync delay/timeouts),
+# and OS signals for graceful shutdown (F-12).
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "signal"] }
 # Axum 0.8: lean explicit features only (no default extras). Path params use
 # the 0.8 `/{id}` syntax. "query" unlocks the Query extractor, "json" the Json one.
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
@@ -22,10 +23,8 @@ dotenvy = "0.15"
 # Logging: tracing facade + fmt/env-filter subscriber (RUST_LOG).
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
-# Only the TYPES are needed here (reqwest::Client stored in AppState,
-# SqlitePool returned by core); the clients/pools are built by core.
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "chrono"] }
+# No direct reqwest/sqlx deps (F-11): AppState only names the Client /
+# SqlitePool types, re-exported by vulnwatch-core and built there.
 
 [dev-dependencies]
 # Tower: `util` provides ServiceExt::oneshot, used only by the

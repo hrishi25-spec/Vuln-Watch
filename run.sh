@@ -116,7 +116,7 @@ preflight() {
 env_value() {
   sed -n -E "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" .env |
     tail -n 1 | tr -d '\r' |
-    sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/'
+    sed -E "s/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//; s/^'(.*)'\$/\\1/; s/^\"(.*)\"\$/\\1/"
 }
 
 bootstrap_env() {
@@ -134,10 +134,9 @@ bootstrap_env() {
   fi
   api_url="http://127.0.0.1:$port/api/assets"
 
-  if (( port != 3000 )); then
-    warn "BIND_ADDR uses port $port, but web/vite.config.ts proxies /api to 127.0.0.1:3000."
-    warn "The UI will load but its API calls will fail unless you update the proxy target."
-  fi
+  # F-13: point the Vite /api proxy at the same port (vite.config.ts
+  # reads VITE_API_TARGET), so a custom BIND_ADDR port works as-is.
+  export VITE_API_TARGET="http://127.0.0.1:$port"
 }
 
 port_in_use() {
@@ -185,17 +184,19 @@ wait_for_url() {
 
 start_backend() { # debug|release
   local profile=$1 rc=0
+  # Honor CARGO_TARGET_DIR (F-13) instead of assuming ./target.
+  local target_dir="${CARGO_TARGET_DIR:-./target}"
   if [[ $profile == release ]]; then
     info "Building backend (release). The first build can take a few minutes..."
     cargo build --release -p vulnwatch-server || die "Backend build failed."
     info "Starting backend on http://127.0.0.1:$port ..."
-    ./target/release/vulnwatch-server &
+    "$target_dir/release/vulnwatch-server" &
   else
     info "Building backend (debug)..."
     cargo build -p vulnwatch-server || die "Backend build failed."
     info "Starting backend on http://127.0.0.1:$port ..."
     # Quieter default for dev, but never override an explicit RUST_LOG.
-    RUST_LOG="${RUST_LOG:-info,vulnwatch_server=debug}" ./target/debug/vulnwatch-server &
+    RUST_LOG="${RUST_LOG:-info,vulnwatch_server=debug}" "$target_dir/debug/vulnwatch-server" &
   fi
   backend_pid=$!
 
@@ -231,7 +232,7 @@ start_frontend() { # base_url label cmd...
     *) die "${label^} did not answer on $url within 30s." ;;
   esac
 
-  code=$(curl -s -o /dev/null -w '%{http_code}' "$url/api/assets" || true)
+  code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "$url/api/assets" || true)
   [[ $code == 200 ]] ||
     die "Frontend is up but its /api proxy returned '$code' (expected 200). Check that the backend runs on 127.0.0.1:3000 and matches the proxy in web/vite.config.ts."
 }

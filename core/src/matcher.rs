@@ -192,13 +192,18 @@ fn group_duplicates(vulns: &[Vulnerability]) -> Vec<DuplicateGroup> {
 }
 
 /// The group's representative (VW-02, design B — sticky): the
-/// SMALLEST member id that already has a match row for this asset
-/// (`existing_match_vuln_ids`, fetched once per apply inside the
-/// transaction), if any member has one; otherwise the smallest
-/// member id overall. Member ids only — aliases are used for
-/// grouping, but an alias may have no `vulnerabilities` row to
-/// attach a match to, since matches carry a foreign key to
-/// `vulnerabilities.id`.
+/// SMALLEST member id that already has an ACTIVE (non-fixed) match
+/// row for this asset, else the smallest member with any (fixed)
+/// match row, else the smallest member id overall. The two existing
+/// sets are fetched once per apply inside the transaction. Member
+/// ids only — aliases are used for grouping, but an alias may have
+/// no `vulnerabilities` row to attach a match to, since matches
+/// carry a foreign key to `vulnerabilities.id`.
+///
+/// F-06: `fixed` rows are deprioritised — a bridge record merging a
+/// fixed row with an acknowledged one must keep the active row as
+/// representative instead of reviving the fixed one (and sweeping
+/// the acknowledged row to Fixed).
 ///
 /// Why smallest-first: `min()` over the member ids is a pure
 /// function of the group's CONTENTS, not of input order, so
@@ -235,21 +240,21 @@ fn group_duplicates(vulns: &[Vulnerability]) -> Vec<DuplicateGroup> {
 fn representative_id<'a>(
     group: &DuplicateGroup,
     vulns: &'a [Vulnerability],
-    existing_match_vuln_ids: &BTreeSet<String>,
+    active_match_vuln_ids: &BTreeSet<String>,
+    all_match_vuln_ids: &BTreeSet<String>,
 ) -> &'a str {
-    group
-        .member_indices
-        .iter()
-        .map(|&i| vulns[i].id.as_str())
-        .filter(|id| existing_match_vuln_ids.contains(*id))
+    let member_ids = group.member_indices.iter().map(|&i| vulns[i].id.as_str());
+    member_ids
+        .clone()
+        .filter(|id| active_match_vuln_ids.contains(*id))
         .min()
         .or_else(|| {
-            group
-                .member_indices
-                .iter()
-                .map(|&i| vulns[i].id.as_str())
+            member_ids
+                .clone()
+                .filter(|id| all_match_vuln_ids.contains(*id))
                 .min()
         })
+        .or_else(|| member_ids.min())
         .unwrap_or("")
 }
 
@@ -343,26 +348,50 @@ pub async fn apply_scan_results(
 
     let mut tx = pool.begin().await.map_err(db_err)?;
 
+    // F-05: the asset may have been deleted after sync_all snapshotted
+    // it. Applying results for a missing asset would fail the FK on
+    // the first match insert and be reported as a failed asset; a
+    // deleted asset is simply skipped, cleanly.
+    let asset_exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM assets WHERE id = ?")
+        .bind(asset.id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_err)?;
+    if asset_exists.is_none() {
+        return Ok(ApplyOutcome::default());
+    }
+
     // VW-02 sticky lookup: once per asset per sync, on this
     // transaction's connection, parameterized — the vuln ids that
-    // already have a match row for this asset. `representative_id`
-    // keeps each group's match attached to the smallest such member
-    // still present (see its doc comment).
-    let existing_match_vuln_ids: BTreeSet<String> =
-        sqlx::query_scalar("SELECT vuln_id FROM matches WHERE asset_id = ?")
+    // already have a match row for this asset, split into active
+    // (non-fixed) and all (F-06). `representative_id` keeps each
+    // group's match attached to the smallest such member still
+    // present (see its doc comment).
+    let existing_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT vuln_id, status FROM matches WHERE asset_id = ?")
             .bind(asset.id)
             .fetch_all(&mut *tx)
             .await
-            .map_err(db_err)?
-            .into_iter()
-            .collect();
+            .map_err(db_err)?;
+    let (active_match_vuln_ids, existing_match_vuln_ids): (BTreeSet<String>, BTreeSet<String>) =
+        existing_rows.into_iter().fold(
+            (BTreeSet::new(), BTreeSet::new()),
+            |(mut active, mut all), (vuln_id, status)| {
+                if status != "fixed" {
+                    active.insert(vuln_id.clone());
+                }
+                all.insert(vuln_id);
+                (active, all)
+            },
+        );
 
     // Write groups in representative order, so even the ORDER of row
     // creation (hence match ids on a first sync) is independent of
     // OSV's result ordering. `sort_by_cached_key` computes each key
     // once; the key borrows from `vulns`, which outlives the sort.
-    groups
-        .sort_by_cached_key(|g| representative_id(g, vulns, &existing_match_vuln_ids).to_string());
+    groups.sort_by_cached_key(|g| {
+        representative_id(g, vulns, &active_match_vuln_ids, &existing_match_vuln_ids).to_string()
+    });
     let mut outcome = ApplyOutcome::default();
 
     // Representative ids that survive this scan; any existing match
@@ -380,6 +409,14 @@ pub async fn apply_scan_results(
         // below, so the dashboard can never show "Update Now" next to
         // "No fix listed" (or a Critical row without its KEV pill) just
         // because the representative record lacked the fact.
+        let rep_id = representative_id(
+            group,
+            vulns,
+            &active_match_vuln_ids,
+            &existing_match_vuln_ids,
+        );
+        surviving.insert(rep_id);
+
         let mut merged_in_kev = false;
         let mut merged_has_fix = false;
         let mut merged_fixed_versions: BTreeSet<&str> = BTreeSet::new();
@@ -390,10 +427,57 @@ pub async fn apply_scan_results(
             merged_fixed_versions.extend(vulns[idx].fixed_versions.iter().map(String::as_str));
         }
 
+        // F-11 display merge on the representative row: the UI reads
+        // aliases/CVSS from the representative's vulnerabilities row,
+        // so a sibling's KEV alias or CVSS vector must land there too
+        // (each member's own upsert above only wrote its own facts).
+        // Member ids themselves are aliases of the same issue.
+        let mut merged_aliases: BTreeSet<&str> = BTreeSet::new();
+        for &idx in &group.member_indices {
+            merged_aliases.extend(vulns[idx].aliases.iter().map(String::as_str));
+            merged_aliases.insert(vulns[idx].id.as_str());
+        }
+        merged_aliases.remove(rep_id);
+        for alias in merged_aliases {
+            sqlx::query("INSERT OR IGNORE INTO vuln_aliases (vuln_id, alias) VALUES (?, ?)")
+                .bind(rep_id)
+                .bind(alias)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+        }
+        // CVSS fallback: smallest-id member carrying a vector wins,
+        // and only fills a representative that has none (SQL guard).
+        let merged_cvss: Option<String> = {
+            let mut member_ids: Vec<&str> = group
+                .member_indices
+                .iter()
+                .map(|&i| vulns[i].id.as_str())
+                .collect();
+            member_ids.sort_unstable();
+            member_ids.iter().find_map(|id| {
+                vulns
+                    .iter()
+                    .find(|v| v.id == *id)
+                    .and_then(|v| v.cvss_vector.as_deref())
+                    .filter(|s| !s.is_empty())
+            })
+        }
+        .map(str::to_string);
+        if let Some(cvss) = merged_cvss {
+            sqlx::query(
+                "UPDATE vulnerabilities SET cvss_vector = ?
+                 WHERE id = ? AND (cvss_vector IS NULL OR cvss_vector = '')",
+            )
+            .bind(&cvss)
+            .bind(rep_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        }
+
         let label = merged_label(group, vulns);
         let priority = compute_priority(merged_in_kev, label, merged_has_fix);
-        let rep_id = representative_id(group, vulns, &existing_match_vuln_ids);
-        surviving.insert(rep_id);
 
         // Know the prior state BEFORE upserting, to count outcomes:
         // absent => insert counts as new; Fixed => revival counts as
@@ -854,11 +938,11 @@ mod tests {
         // No existing matches yet (VW-02 sticky set empty): plain min().
         let no_existing: BTreeSet<String> = BTreeSet::new();
         assert_eq!(
-            representative_id(&fwd_groups[0], &forward, &no_existing),
+            representative_id(&fwd_groups[0], &forward, &no_existing, &no_existing),
             "GHSA-aaaa"
         );
         assert_eq!(
-            representative_id(&shf_groups[0], &shuffled, &no_existing),
+            representative_id(&shf_groups[0], &shuffled, &no_existing, &no_existing),
             "GHSA-aaaa"
         );
         // Merged label is also order-independent: the CRITICAL label
@@ -1472,6 +1556,73 @@ mod tests {
         assert_eq!(
             by_vuln_id(&after, "PYSEC-2026-222").status,
             MatchStatus::Fixed
+        );
+    }
+
+    #[tokio::test]
+    async fn active_sticky_match_beats_fixed_sticky_match() {
+        // F-06: a fixed GHSA row must not win the representative over
+        // an acknowledged PYSEC row when a bridge record merges them.
+        let records = vec![
+            vuln("GHSA-aaaa", &["CVE-2026-1111"], None, &["1.1"]),
+            vuln("PYSEC-2026-222", &["CVE-2026-1111"], None, &["1.1"]),
+        ];
+        let groups = group_duplicates(&records);
+        assert_eq!(groups.len(), 1);
+        let all: BTreeSet<String> = ["GHSA-aaaa".to_string(), "PYSEC-2026-222".to_string()]
+            .into_iter()
+            .collect();
+        let active: BTreeSet<String> = ["PYSEC-2026-222".to_string()].into_iter().collect();
+        assert_eq!(
+            representative_id(&groups[0], &records, &active, &all),
+            "PYSEC-2026-222"
+        );
+        // With nothing active, the fixed row is the fallback again.
+        let none_active: BTreeSet<String> = BTreeSet::new();
+        assert_eq!(
+            representative_id(&groups[0], &records, &none_active, &all),
+            "GHSA-aaaa"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_for_deleted_asset_is_a_clean_noop() {
+        // F-05: sync_all snapshots assets, then queries OSV per asset;
+        // a deletion in between must not surface as a failed asset.
+        let pool = test_pool().await;
+        let asset = create(&pool, "requests").await;
+        db::delete_asset(&pool, asset.id).await.expect("delete");
+        let v = vuln("GHSA-aaaa", &["CVE-2026-1111"], Some("HIGH"), &["1.1"]);
+        let outcome = apply_scan_results(&pool, &asset, std::slice::from_ref(&v))
+            .await
+            .expect("apply for deleted asset must not error");
+        assert_eq!(outcome, ApplyOutcome::default());
+        assert!(matches_of(&pool, asset.id).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn merged_aliases_and_cvss_land_on_representative() {
+        // F-11: the UI reads aliases/CVSS from the representative row,
+        // so sibling facts must be merged onto it at apply time.
+        let pool = test_pool().await;
+        let asset = create(&pool, "requests").await;
+        let rep = vuln("GHSA-aaaa", &["SHARED"], None, &["1.1"]);
+        let mut sibling = vuln("PYSEC-2026-222", &["SHARED", "CVE-KEV9"], None, &["1.1"]);
+        sibling.cvss_vector = Some("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H".to_string());
+
+        apply_scan_results(&pool, &asset, &[rep, sibling])
+            .await
+            .expect("apply");
+        let detail = only_match(&pool, asset.id).await;
+        assert_eq!(detail.vuln_id, "GHSA-aaaa");
+        assert!(
+            detail.vulnerability.aliases.iter().any(|a| a == "CVE-KEV9"),
+            "sibling alias missing from representative: {:?}",
+            detail.vulnerability.aliases
+        );
+        assert_eq!(
+            detail.vulnerability.cvss_vector.as_deref(),
+            Some("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
         );
     }
 

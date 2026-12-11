@@ -193,20 +193,20 @@ impl NewAsset {
         // ". - _ + !" (the "!" allows PEP 440 epochs like "2!1.0").
         // Spaces and ">=" constraints are rejected on purpose: OSV does
         // the real version matching, we just need one concrete version.
-        if self.version.trim().is_empty() {
+        let version = self.version.trim();
+        if version.is_empty() {
             return Err(AppError::Validation(
                 "version must not be empty".to_string(),
             ));
         }
-        if self.version.chars().count() > MAX_VERSION_LEN {
+        if version.chars().count() > MAX_VERSION_LEN {
             return Err(AppError::Validation(format!(
                 "version is longer than {MAX_VERSION_LEN} characters"
             )));
         }
-        if !only_allowed(&self.version, ".-_+!") {
+        if !only_allowed(version, ".-_+!") {
             return Err(AppError::Validation(format!(
-                "version '{}' contains invalid characters",
-                self.version
+                "version '{version}' contains invalid characters"
             )));
         }
 
@@ -359,6 +359,9 @@ mod tests {
         let mut with_notes = new_asset("requests", "2.32.0");
         with_notes.notes = "used by the scraper script".to_string();
         assert!(with_notes.validate().is_ok());
+        // F-01: surrounding whitespace on the version is trimmed before
+        // validation, exactly like the name (and like what db.rs stores).
+        assert!(new_asset("serde", "  1.0.0  ").validate().is_ok());
     }
 
     #[test]

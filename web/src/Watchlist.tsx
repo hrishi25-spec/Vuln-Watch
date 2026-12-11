@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -27,6 +27,89 @@ interface SaveVariables {
   input: NewAssetInput;
 }
 
+/** Per-row action buttons, shared by the desktop table and the mobile
+ *  cards (F-09: one implementation, so labels/disabled/pending text
+ *  can't drift between layouts). Renders only the buttons; callers
+ *  own the surrounding wrapper (inline group vs panel). */
+function AssetRowActions({
+  asset,
+  formBusy,
+  confirming,
+  deletePending,
+  onView,
+  onEdit,
+  onRequestDelete,
+  onConfirmDelete,
+  onCancelDelete,
+}: {
+  asset: Asset;
+  formBusy: boolean;
+  confirming: boolean;
+  deletePending: boolean;
+  onView: () => void;
+  onEdit: () => void;
+  onRequestDelete: () => void;
+  onConfirmDelete: () => void;
+  onCancelDelete: () => void;
+}) {
+  const secondaryClass =
+    "rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-subtle disabled:opacity-50";
+  if (confirming) {
+    return (
+      <>
+        <button
+          type="button"
+          disabled={formBusy}
+          aria-label={`Confirm delete ${asset.name}`}
+          onClick={onConfirmDelete}
+          className="rounded-md bg-danger-solid px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-danger-solid disabled:opacity-50"
+        >
+          {deletePending ? "Removing…" : "Delete"}
+        </button>
+        <button
+          type="button"
+          disabled={formBusy}
+          onClick={onCancelDelete}
+          className={secondaryClass}
+        >
+          Cancel
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        disabled={formBusy}
+        aria-label={`Details for ${asset.name}`}
+        onClick={onView}
+        className={secondaryClass}
+      >
+        Details
+      </button>
+      <button
+        type="button"
+        disabled={formBusy}
+        aria-label={`Edit ${asset.name}`}
+        onClick={onEdit}
+        className={secondaryClass}
+      >
+        Edit
+      </button>
+      <button
+        type="button"
+        disabled={formBusy}
+        aria-label={`Delete ${asset.name}`}
+        onClick={onRequestDelete}
+        className="rounded-md border border-danger-border bg-surface px-2.5 py-1 text-xs font-medium text-danger transition-colors hover:border-danger-border hover:bg-danger-bg disabled:opacity-50"
+      >
+        Delete
+      </button>
+    </>
+  );
+}
+
 const EMPTY_FORM: AssetFormState = {
   name: "",
   ecosystem: "npm",
@@ -52,6 +135,7 @@ export function WatchlistView({
     editingIdRef.current = id;
     setEditingIdState(id);
   }
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -111,7 +195,7 @@ export function WatchlistView({
       notes: asset.notes,
     });
     setFormError(null);
-    document.getElementById("asset-name")?.focus();
+    nameInputRef.current?.focus();
   }
 
   function cancelEdit() {
@@ -126,6 +210,20 @@ export function WatchlistView({
   }
 
   const assets = assetsQuery.data;
+
+  // F-09: if the asset being edited disappears (deleted in another
+  // tab), abandon the edit instead of letting Save 404.
+  useEffect(() => {
+    if (
+      editingId !== null &&
+      assets !== undefined &&
+      !assets.some((a) => a.id === editingId)
+    ) {
+      changeEditingId(null);
+      setForm(EMPTY_FORM);
+      setFormError(null);
+    }
+  }, [assets, editingId]);
 
   return (
     <section className="space-y-5">
@@ -145,7 +243,9 @@ export function WatchlistView({
         </p>
       </div>
 
-      {deleteError !== null && <ErrorBanner message={deleteError} />}
+      {deleteError !== null && (
+        <ErrorBanner message={deleteError} onDismiss={() => setDeleteError(null)} />
+      )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px] xl:items-start">
         <div className="space-y-4">
@@ -249,53 +349,31 @@ export function WatchlistView({
                                   <span className="mr-1 text-xs font-medium text-danger">
                                     Remove?
                                   </span>
-                                  <button
-                                    type="button"
-                                    disabled={formBusy}
-                                    aria-label={`Confirm delete ${asset.name}`}
-                                    onClick={() => confirmDelete(asset)}
-                                    className="rounded-md bg-danger-solid px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-danger-solid disabled:opacity-50"
-                                  >
-                                    {deleteMutation.isPending ? "Removing…" : "Delete"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={formBusy}
-                                    onClick={() => setConfirmDeleteId(null)}
-                                    className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted hover:bg-subtle disabled:opacity-50"
-                                  >
-                                    Cancel
-                                  </button>
+                                  <AssetRowActions
+                                    asset={asset}
+                                    formBusy={formBusy}
+                                    confirming
+                                    deletePending={deleteMutation.isPending}
+                                    onView={() => onViewAsset(asset)}
+                                    onEdit={() => beginEdit(asset)}
+                                    onRequestDelete={() => setConfirmDeleteId(asset.id)}
+                                    onConfirmDelete={() => confirmDelete(asset)}
+                                    onCancelDelete={() => setConfirmDeleteId(null)}
+                                  />
                                 </div>
                               ) : (
                                 <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={formBusy}
-                                    aria-label={`Details for ${asset.name}`}
-                                    onClick={() => onViewAsset(asset)}
-                                    className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-subtle disabled:opacity-50"
-                                  >
-                                    Details
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={formBusy}
-                                    aria-label={`Edit ${asset.name}`}
-                                    onClick={() => beginEdit(asset)}
-                                    className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-subtle disabled:opacity-50"
-                                  >
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={formBusy}
-                                    aria-label={`Delete ${asset.name}`}
-                                    onClick={() => setConfirmDeleteId(asset.id)}
-                                    className="rounded-md border border-danger-border bg-surface px-2.5 py-1 text-xs font-medium text-danger transition-colors hover:border-danger-border hover:bg-danger-bg disabled:opacity-50"
-                                  >
-                                    Delete
-                                  </button>
+                                  <AssetRowActions
+                                    asset={asset}
+                                    formBusy={formBusy}
+                                    confirming={false}
+                                    deletePending={deleteMutation.isPending}
+                                    onView={() => onViewAsset(asset)}
+                                    onEdit={() => beginEdit(asset)}
+                                    onRequestDelete={() => setConfirmDeleteId(asset.id)}
+                                    onConfirmDelete={() => confirmDelete(asset)}
+                                    onCancelDelete={() => setConfirmDeleteId(null)}
+                                  />
                                 </div>
                               )}
                             </td>
@@ -310,10 +388,11 @@ export function WatchlistView({
                 <div className="divide-y divide-border lg:hidden">
                   {assets.map((asset) => {
                     const isConfirming = confirmDeleteId === asset.id;
+                    const isEditing = editingId === asset.id;
                     return (
                       <article
                         key={asset.id}
-                        className={`space-y-3 p-4 ${isConfirming ? "bg-danger-bg" : ""}`}
+                        className={`space-y-3 p-4 ${isConfirming ? "bg-danger-bg" : isEditing ? "bg-accent-bg" : ""}`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -350,54 +429,32 @@ export function WatchlistView({
                               Remove asset and its matches?
                             </span>
                             <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                disabled={formBusy}
-                                aria-label={`Confirm delete ${asset.name}`}
-                                onClick={() => confirmDelete(asset)}
-                                className="rounded-md bg-danger-solid px-2.5 py-1 text-xs font-medium text-white"
-                              >
-                                Delete
-                              </button>
-                              <button
-                                type="button"
-                                disabled={formBusy}
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted"
-                              >
-                                Cancel
-                              </button>
+                              <AssetRowActions
+                                asset={asset}
+                                formBusy={formBusy}
+                                confirming
+                                deletePending={deleteMutation.isPending}
+                                onView={() => onViewAsset(asset)}
+                                onEdit={() => beginEdit(asset)}
+                                onRequestDelete={() => setConfirmDeleteId(asset.id)}
+                                onConfirmDelete={() => confirmDelete(asset)}
+                                onCancelDelete={() => setConfirmDeleteId(null)}
+                              />
                             </div>
                           </div>
                         ) : (
                           <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              disabled={formBusy}
-                              aria-label={`Details for ${asset.name}`}
-                              onClick={() => onViewAsset(asset)}
-                              className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted"
-                            >
-                              Details
-                            </button>
-                            <button
-                              type="button"
-                              disabled={formBusy}
-                              aria-label={`Edit ${asset.name}`}
-                              onClick={() => beginEdit(asset)}
-                              className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-muted"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              disabled={formBusy}
-                              aria-label={`Delete ${asset.name}`}
-                              onClick={() => setConfirmDeleteId(asset.id)}
-                              className="rounded-md border border-danger-border bg-surface px-2.5 py-1 text-xs font-medium text-danger"
-                            >
-                              Delete
-                            </button>
+                            <AssetRowActions
+                              asset={asset}
+                              formBusy={formBusy}
+                              confirming={false}
+                              deletePending={deleteMutation.isPending}
+                              onView={() => onViewAsset(asset)}
+                              onEdit={() => beginEdit(asset)}
+                              onRequestDelete={() => setConfirmDeleteId(asset.id)}
+                              onConfirmDelete={() => confirmDelete(asset)}
+                              onCancelDelete={() => setConfirmDeleteId(null)}
+                            />
                           </div>
                         )}
                       </article>
@@ -450,6 +507,7 @@ export function WatchlistView({
               Package name
             </label>
             <input
+              ref={nameInputRef}
               id="asset-name"
               disabled={formBusy}
               className="mt-1.5 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted hover:border-border-strong disabled:opacity-50"

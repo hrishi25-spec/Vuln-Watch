@@ -17,14 +17,16 @@ serde_json = "1.0"
 # HTTP client: rustls only (current reqwest 0.13 feature name), no
 # native-tls/OpenSSL. Defaults off => no http2/cookies/compression extras.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
-# Tokio: mostly for tests ([tokio::test]) and, from Step 6, the sync
-# loop's polite delay between OSV queries (tokio::time::sleep) —
-# library code, so this is a real dependency now, not dev-only.
-# "time" is the extra feature that unlocks the timer.
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+# Tokio: library code only needs the timer, for the sync loop's
+# polite delay between OSV queries (tokio::time::sleep). The test
+# runtime (macros + rt-multi-thread) is dev-only (F-11).
+tokio = { version = "1", features = ["time"] }
 # Logging facade only (no subscriber here — the server installs one):
 # sync failures are logged raw server-side while SyncReport carries
 # generic messages to clients (VW-04).
 tracing = "0.1"
 
 # No axum/web crates here: core stays HTTP-agnostic (Step 8 wraps AppError).
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

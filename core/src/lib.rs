@@ -10,3 +10,9 @@ pub mod kev;
 pub mod matcher;
 pub mod models;
 pub mod osv;
+
+// F-11 manifest hygiene: re-export the two client/pool types the
+// server stores in its AppState, so `server` needs no direct
+// reqwest/sqlx dependencies (it only ever names these types).
+pub use reqwest::Client;
+pub use sqlx::SqlitePool;

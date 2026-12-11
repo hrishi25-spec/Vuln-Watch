@@ -85,9 +85,11 @@ export function EcosystemBadge({ ecosystem }: { ecosystem: Ecosystem }) {
 export function ErrorBanner({
   message,
   onRetry,
+  onDismiss,
 }: {
   message: string;
   onRetry?: () => void;
+  onDismiss?: () => void;
 }) {
   return (
     <div
@@ -95,14 +97,27 @@ export function ErrorBanner({
       className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger"
     >
       <p className="font-medium">{message}</p>
-      {onRetry && (
-        <button
-          type="button"
-          className="rounded-md border border-danger-border bg-surface px-3 py-1 text-xs font-semibold text-danger transition-colors hover:bg-danger-bg"
-          onClick={onRetry}
-        >
-          Retry
-        </button>
+      {(onDismiss || onRetry) && (
+        <div className="flex items-center gap-2">
+          {onDismiss && (
+            <button
+              type="button"
+              className="rounded-md px-2 py-1 text-xs font-medium text-danger transition-colors hover:bg-danger-bg"
+              onClick={onDismiss}
+            >
+              Dismiss
+            </button>
+          )}
+          {onRetry && (
+            <button
+              type="button"
+              className="rounded-md border border-danger-border bg-surface px-3 py-1 text-xs font-semibold text-danger transition-colors hover:bg-danger-bg"
+              onClick={onRetry}
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

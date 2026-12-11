@@ -47,7 +47,8 @@ for d in /proc/[0-9]*; do
 
   if [[ $cwd == "$ROOT" && $cmd == *run.sh* ]]; then
     launchers+=("$pid")
-  elif [[ $exe == "$ROOT/target/release/vulnwatch-server" || $exe == "$ROOT/target/debug/vulnwatch-server" ]]; then
+  elif [[ $exe == "$ROOT/target/release/vulnwatch-server" || $exe == "$ROOT/target/debug/vulnwatch-server" || ( $cwd == "$ROOT" && $exe_base == vulnwatch-server ) ]]; then
+    # The cwd+exe-name arm also catches CARGO_TARGET_DIR builds (F-13).
     backends+=("$pid")
   elif [[ $cwd == "$ROOT/web" || $cwd == "$ROOT/web/"* ]]; then
     # Only real Vite/esbuild processes, never a shell that merely says "vite".
@@ -59,9 +60,17 @@ done
 
 check_ports() { # informational only; never kills
   command -v ss >/dev/null 2>&1 || return 0
-  local listeners p
+  local listeners p backend_port=3000
+  # F-13: honor a custom BIND_ADDR port from .env when present.
+  if [[ -f "$ROOT/.env" ]]; then
+    local v
+    v=$(sed -n -E 's/^[[:space:]]*BIND_ADDR[[:space:]]*=[[:space:]]*//p' "$ROOT/.env" | tail -n 1 | tr -d '\r' | tr -d "\"'")
+    if [[ $v =~ :([0-9]+)$ ]]; then
+      backend_port=${BASH_REMATCH[1]}
+    fi
+  fi
   listeners=$(ss -ltn 2>/dev/null | awk 'NR > 1 { print $4 }' || true)
-  for p in 3000 4173 5173; do
+  for p in "$backend_port" 4173 5173; do
     if grep -q ":$p\$" <<<"$listeners"; then
       echo "Note: port $p is still in use by another process (left untouched)."
     fi

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { listAssets } from "./api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError, errorMessage, listAssets, sync } from "./api";
+import type { SyncReport } from "./api";
 import { DashboardView } from "./Dashboard";
 import { WatchlistView } from "./Watchlist";
 import { AssetDetailView } from "./AssetDetail";
@@ -18,12 +19,50 @@ type View =
   | { kind: "assetDetail"; assetId: number };
 
 export default function App() {
+  const queryClient = useQueryClient();
   const [view, setView] = useState<View>({ kind: "dashboard" });
   const assetsQuery = useQuery({
     queryKey: ["assets"],
     queryFn: ({ signal }) => listAssets(signal),
   });
   const assetCount = assetsQuery.data?.length;
+
+  // F-04: sync state lives in the shell, not in DashboardView, so
+  // switching tabs mid-sync no longer unmounts (and loses) the
+  // pending spinner, the report, and the error/info banners.
+  const [lastReport, setLastReport] = useState<SyncReport | null>(null);
+  const [syncInfo, setSyncInfo] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const syncMutation = useMutation({
+    mutationFn: sync,
+    onSuccess: (report) => {
+      setLastReport(report);
+      setSyncInfo(null);
+      setSyncError(null);
+      void queryClient.invalidateQueries({ queryKey: ["matches"] });
+      void queryClient.invalidateQueries({ queryKey: ["assets"] });
+    },
+    onError: (err) => {
+      // VW-13: failed/409 sync must clear any prior sync report.
+      setLastReport(null);
+      if (err instanceof ApiError && err.status === 409) {
+        setSyncInfo("A sync is already running.");
+        setSyncError(null);
+      } else {
+        setSyncError(errorMessage(err));
+        setSyncInfo(null);
+      }
+    },
+  });
+
+  function handleSync() {
+    setSyncInfo(null);
+    setSyncError(null);
+    // VW-13: previous report is stale as soon as a new sync begins.
+    setLastReport(null);
+    syncMutation.mutate();
+  }
 
   const navButtonClass = (active: boolean) =>
     active
@@ -79,7 +118,16 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8">
-        {view.kind === "dashboard" && <DashboardView />}
+        {view.kind === "dashboard" && (
+          <DashboardView
+            syncPending={syncMutation.isPending}
+            syncInfo={syncInfo}
+            syncError={syncError}
+            lastReport={lastReport}
+            onSync={handleSync}
+            onDismissReport={() => setLastReport(null)}
+          />
+        )}
         {view.kind === "watchlist" && (
           <WatchlistView
             onViewAsset={(asset) =>

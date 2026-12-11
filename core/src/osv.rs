@@ -219,15 +219,14 @@ pub fn parse_osv_response(
 ) -> Result<OsvPage, AppError> {
     // Same boundary rule as KEV: bad JSON is AppError::Parse, and the
     // root must be an object (serde structs would otherwise accept a
-    // bare "[]" as an all-defaults response).
-    let value: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|e| AppError::Parse(format!("OSV response JSON: {e}")))?;
-    if !value.is_object() {
+    // bare "[]" as an all-defaults response). F-03: first-byte check
+    // instead of building a serde_json::Value DOM for up to 32 MiB.
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(AppError::Parse(
             "OSV response root is not an object".to_string(),
         ));
     }
-    let feed: OsvResponseRaw = serde_json::from_value(value)
+    let feed: OsvResponseRaw = serde_json::from_slice(bytes)
         .map_err(|e| AppError::Parse(format!("OSV response JSON: {e}")))?;
 
     let mut vulnerabilities: Vec<Vulnerability> = Vec::new();
@@ -280,15 +279,30 @@ fn record_to_vulnerability(
         .and_then(|ds| ds.severity)
         .filter(|s| !s.is_empty());
 
-    // ... and the raw CVSS vector for display: prefer CVSS_V3, else the
-    // first severity entry. `.find(...).or_else(...)` chains Options.
+    // ... and the raw CVSS vector for display: prefer a non-empty
+    // CVSS_V3, then CVSS_V4, then CVSS_V2, then any non-empty entry
+    // (F-11: an empty CVSS_V3 entry must not shadow a usable vector).
     let cvss_vector = record
         .severity
         .iter()
+        .filter(|s| !s.score.is_empty())
         .find(|s| s.type_ == "CVSS_V3")
-        .or_else(|| record.severity.first())
-        .map(|s| s.score.clone())
-        .filter(|s| !s.is_empty());
+        .or_else(|| {
+            record
+                .severity
+                .iter()
+                .filter(|s| !s.score.is_empty())
+                .find(|s| s.type_ == "CVSS_V4")
+        })
+        .or_else(|| {
+            record
+                .severity
+                .iter()
+                .filter(|s| !s.score.is_empty())
+                .find(|s| s.type_ == "CVSS_V2")
+        })
+        .or_else(|| record.severity.iter().find(|s| !s.score.is_empty()))
+        .map(|s| s.score.clone());
 
     // Fixed versions: ONLY from affected[] entries that are actually
     // this package (ecosystem must equal our canonical OSV string;
@@ -352,7 +366,7 @@ fn record_to_vulnerability(
 /// no matches instead of applying a partial scan. Pure, so the limit
 /// logic is testable without a network.
 fn add_page_bytes(total: &mut usize, page_bytes: usize) -> Result<(), AppError> {
-    *total += page_bytes;
+    *total = total.checked_add(page_bytes).unwrap_or(usize::MAX);
     if *total > MAX_OSV_TOTAL_BYTES {
         return Err(AppError::Network(format!(
             "OSV response exceeded the total size limit of {MAX_OSV_TOTAL_BYTES} bytes across pages; treating the query as failed"
@@ -471,6 +485,16 @@ mod tests {
 
     fn parse(fixture: &[u8], name: &str, eco: Ecosystem) -> OsvPage {
         parse_osv_response(fixture, name, eco).expect("fixture parses")
+    }
+
+    #[test]
+    fn non_object_roots_are_parse_errors() {
+        // F-03 regression: the single-pass first-byte root check must
+        // reject arrays/scalars/garbage exactly like the old DOM check.
+        for bad in [&b"[]"[..], b"42", b"not json", b""] {
+            let err = parse_osv_response(bad, "serde", Ecosystem::CratesIo).unwrap_err();
+            assert!(matches!(err, AppError::Parse(_)), "input {bad:?}: {err:?}");
+        }
     }
 
     #[test]

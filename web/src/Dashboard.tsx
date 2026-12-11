@@ -1,12 +1,6 @@
 import { useMemo, useState } from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ApiError,
-  errorMessage,
-  listAssets,
-  listMatches,
-  sync,
-} from "./api";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { errorMessage, listAssets, listMatches } from "./api";
 import type { MatchDetail, SyncReport } from "./api";
 import { MatchTable } from "./MatchTable";
 import { ErrorBanner, LoadingState, SearchIcon, ShieldCheckIcon, SyncIcon } from "./ui";
@@ -102,7 +96,13 @@ function SyncReportSummary({
   );
 }
 
-function TelemetryStrip({ matches }: { matches: MatchDetail[] }) {
+function TelemetryStrip({
+  matches,
+  contextLabel,
+}: {
+  matches: MatchDetail[];
+  contextLabel: string;
+}) {
   const cards = [
     {
       label: "Critical",
@@ -137,7 +137,11 @@ function TelemetryStrip({ matches }: { matches: MatchDetail[] }) {
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3 xl:grid-cols-5">
+    <div className="space-y-1.5">
+      {/* F-09: name the filtered set the counts describe, so e.g. the
+          Fixed view's KEV count doesn't read as active exposure. */}
+      <p className="text-xs text-muted">{contextLabel} — counts from the current filter</p>
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-3 xl:grid-cols-5">
       {cards.map((card, index) => (
         <div
           key={card.label}
@@ -153,19 +157,29 @@ function TelemetryStrip({ matches }: { matches: MatchDetail[] }) {
           </div>
         </div>
       ))}
+      </div>
     </div>
   );
 }
 
-export function DashboardView() {
-  const queryClient = useQueryClient();
-
+export function DashboardView({
+  syncPending,
+  syncInfo,
+  syncError,
+  lastReport,
+  onSync,
+  onDismissReport,
+}: {
+  syncPending: boolean;
+  syncInfo: string | null;
+  syncError: string | null;
+  lastReport: SyncReport | null;
+  onSync: () => void;
+  onDismissReport: () => void;
+}) {
   const [filter, setFilter] = useState<MatchFilter>("active");
   const [assetFilter, setAssetFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [lastReport, setLastReport] = useState<SyncReport | null>(null);
-  const [syncInfo, setSyncInfo] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
 
   const assetId = assetFilter === "" ? undefined : Number(assetFilter);
 
@@ -191,35 +205,8 @@ export function DashboardView() {
     placeholderData: keepPreviousData,
   });
 
-  const syncMutation = useMutation({
-    mutationFn: sync,
-    onSuccess: (report) => {
-      setLastReport(report);
-      setSyncInfo(null);
-      setSyncError(null);
-      void queryClient.invalidateQueries({ queryKey: ["matches"] });
-      void queryClient.invalidateQueries({ queryKey: ["assets"] });
-    },
-    onError: (err) => {
-      // VW-13: failed/409 sync must clear any prior sync report.
-      setLastReport(null);
-      if (err instanceof ApiError && err.status === 409) {
-        setSyncInfo("A sync is already running.");
-        setSyncError(null);
-      } else {
-        setSyncError(errorMessage(err));
-        setSyncInfo(null);
-      }
-    },
-  });
-
-  function handleSync() {
-    setSyncInfo(null);
-    setSyncError(null);
-    // VW-13: previous report is stale as soon as a new sync begins.
-    setLastReport(null);
-    syncMutation.mutate();
-  }
+  // F-04: the sync mutation and its report/info/error state live in
+  // App (props above), so tab switches no longer discard them.
 
   const matches = matchesQuery.data;
 
@@ -265,11 +252,24 @@ export function DashboardView() {
       {lastReport !== null && (
         <SyncReportSummary
           report={lastReport}
-          onDismiss={() => setLastReport(null)}
+          onDismiss={onDismissReport}
         />
       )}
 
-      {matches !== undefined && <TelemetryStrip matches={matches} />}
+      {matches !== undefined && (
+        <TelemetryStrip
+          matches={matches}
+          contextLabel={
+            filter === "active"
+              ? "Active exposures"
+              : filter === "all"
+                ? "All matches"
+                : filter === "fixed"
+                  ? "Fixed matches"
+                  : "Ignored matches"
+          }
+        />
+      )}
 
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-3">
@@ -343,12 +343,12 @@ export function DashboardView() {
 
           <button
             type="button"
-            disabled={syncMutation.isPending}
-            onClick={handleSync}
+            disabled={syncPending}
+            onClick={onSync}
             className="inline-flex h-8 items-center gap-2 rounded-md bg-accent-solid px-3.5 text-sm font-medium text-white transition-colors hover:bg-accent-solid-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <SyncIcon spinning={syncMutation.isPending} />
-            <span>{syncMutation.isPending ? "Syncing…" : "Sync now"}</span>
+            <SyncIcon spinning={syncPending} />
+            <span>{syncPending ? "Syncing…" : "Sync now"}</span>
           </button>
         </div>
       </div>

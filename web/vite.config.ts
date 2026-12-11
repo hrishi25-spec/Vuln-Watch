@@ -46,15 +46,22 @@ function cspMetaPlugin(): Plugin {
 // Shared dev/preview proxy to the Rust API. Browser code calls
 // same-origin "/api/..." paths; Vite forwards those to the Rust server
 // so no CORS is ever needed. `changeOrigin: true` is explicitly
-// REQUIRED (VW-20): it rewrites the proxied Host header to the target
-// `127.0.0.1:3000`, which is what passes the API server's Host
-// allow-list (`127.0.0.1:<port>` / `localhost:<port>`). Without it the
-// upstream would see the dev/preview origin's Host (ports 5173/4173)
-// and reject every proxied request with 403. (The string shorthand
-// happens to default changeOrigin to true in Vite 8; spelled out here
-// so nobody "simplifies" it away, for dev and preview alike — VW-12.)
+// REQUIRED (VW-20): it rewrites the proxied Host header to the target,
+// which is what passes the API server's Host allow-list
+// (`127.0.0.1:<port>` / `localhost:<port>`). Without it the upstream
+// would see the dev/preview origin's Host (ports 5173/4173) and reject
+// every proxied request with 403. (The string shorthand happens to
+// default changeOrigin to true in Vite 8; spelled out here so nobody
+// "simplifies" it away, for dev and preview alike — VW-12.)
+// F-13: target follows BIND_ADDR — run.sh exports VITE_API_TARGET from
+// the .env port; direct `npm run dev/preview` keeps the :3000 default.
+// (globalThis cast: this project has no @types/node for `process`.)
+const viteEnv = (
+  globalThis as { process?: { env?: Record<string, string | undefined> } }
+).process?.env;
+const apiTarget = viteEnv?.VITE_API_TARGET || "http://127.0.0.1:3000";
 const apiProxy = {
-  "/api": { target: "http://127.0.0.1:3000", changeOrigin: true },
+  "/api": { target: apiTarget, changeOrigin: true },
 };
 
 // Vite dev server + React plugin + Tailwind CSS v4 (the Vite plugin

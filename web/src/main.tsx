@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError } from "./api";
 import App from "./App";
 import "./index.css";
 
@@ -25,8 +26,22 @@ function applyInitialTheme() {
 applyInitialTheme();
 
 // One QueryClient for the app's lifetime (created once, outside any
-// component, so re-renders never recreate the cache).
-const queryClient = new QueryClient();
+// component, so re-renders never recreate the cache). F-09: 4xx errors
+// (400/404/409…) are final — surface them immediately instead of the
+// default 3 exponential-backoff retries (~7s of spinner); other
+// failures (network/5xx) retry once.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (failureCount, error) => {
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+          return false;
+        }
+        return failureCount < 1;
+      },
+    },
+  },
+});
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {

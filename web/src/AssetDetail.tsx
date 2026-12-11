@@ -33,6 +33,9 @@ export function AssetDetailView({
   const matchesQuery = useQuery({
     queryKey: ["matches", "asset", assetId],
     queryFn: ({ signal }) => listAssetMatches(assetId, signal),
+    // F-09: don't fetch matches for an asset that doesn't exist
+    // (deleted in another tab / still loading the assets list).
+    enabled: asset !== undefined,
   });
 
   const matches = matchesQuery.data;

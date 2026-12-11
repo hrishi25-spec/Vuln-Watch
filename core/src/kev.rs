@@ -81,7 +81,7 @@ pub(crate) async fn read_body_capped(
 ) -> Result<Vec<u8>, AppError> {
     let mut body: Vec<u8> = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(network_err)? {
-        if body.len() + chunk.len() > max_bytes {
+        if chunk.len() > max_bytes - body.len() {
             return Err(AppError::Network(format!(
                 "response exceeded size limit of {max_bytes} bytes"
             )));
@@ -114,16 +114,16 @@ async fn fetch_url(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, AppEr
 pub fn parse_kev(bytes: &[u8]) -> Result<KevCatalog, AppError> {
     // Bad JSON is a Parse error at this boundary — callers never see
     // serde_json's error type, and nothing here can panic on bad input.
-    let value: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|e| AppError::Parse(format!("KEV feed JSON: {e}")))?;
-    // Serde structs also accept JSON arrays (fields in order); the real
-    // feed is always an object, so require one explicitly.
-    if !value.is_object() {
+    // F-03: check the root is an object by its first byte instead of
+    // building a whole serde_json::Value DOM (up to 16 MiB) just to
+    // call is_object() — serde structs also accept JSON arrays, so an
+    // explicit check is still required.
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err(AppError::Parse(
             "KEV feed JSON root is not an object".to_string(),
         ));
     }
-    let feed: KevFeedRaw = serde_json::from_value(value)
+    let feed: KevFeedRaw = serde_json::from_slice(bytes)
         .map_err(|e| AppError::Parse(format!("KEV feed JSON: {e}")))?;
 
     let mut skipped = 0usize;
@@ -171,16 +171,15 @@ struct KevEntryRaw {
 /// `CVE-YYYY-NNNNN` shape check (year exactly 4 digits, sequence at
 /// least 4 digits, all numeric) — hand-written, no regex crate.
 fn is_valid_cve_id(id: &str) -> bool {
-    // Split into exactly 3 dash-separated parts and check each shape.
-    // `collect` turns the split iterator into a Vec we can index/count.
-    let parts: Vec<&str> = id.split('-').collect();
-    if parts.len() != 3 {
+    // Exactly 3 dash-separated parts, checked with the split iterator
+    // directly (F-03: no per-entry Vec allocation over ~1,800 entries).
+    let mut parts = id.split('-');
+    let (Some("CVE"), Some(year), Some(sequence), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return false;
-    }
-    let (prefix, year, sequence) = (parts[0], parts[1], parts[2]);
-
-    prefix == "CVE"
-        && year.len() == 4
+    };
+    year.len() == 4
         && year.bytes().all(|b| b.is_ascii_digit())
         && sequence.len() >= 4
         && sequence.bytes().all(|b| b.is_ascii_digit())
@@ -213,6 +212,11 @@ mod tests {
         assert!(matches!(err, AppError::Parse(_)), "got: {err:?}");
 
         let err = parse_kev(b"[]").unwrap_err();
+        assert!(matches!(err, AppError::Parse(_)), "got: {err:?}");
+
+        // F-03 regression: non-object JSON roots are Parse errors under
+        // the single-pass first-byte check too.
+        let err = parse_kev(b"42").unwrap_err();
         assert!(matches!(err, AppError::Parse(_)), "got: {err:?}");
     }
 
